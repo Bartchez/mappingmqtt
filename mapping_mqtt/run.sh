@@ -1,7 +1,7 @@
 #!/usr/bin/with-contenv bashio
 set -e
 
-bashio::log.info "Uruchamianie MappingMQTT v1.0.0..."
+bashio::log.info "Uruchamianie MappingMQTT v1.0.1..."
 
 mkdir -p /data/mapping_mqtt
 export DATA_DIR="/data/mapping_mqtt"

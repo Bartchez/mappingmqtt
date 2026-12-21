@@ -21,7 +21,7 @@ from storage import Storage, normalize_mapping
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("MappingMQTTApp")
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 STARTED_AT = time.time()
 
 settings = Storage.load_settings()
