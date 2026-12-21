@@ -1,0 +1,44 @@
+name: "MappingMQTT"
+description: "Twórz wirtualne encje Home Assistant (switch, light, sensor, binary_sensor) i mapuj je dwukierunkowo na dowolny temat/typ danych lub encję MQTT Discovery (w tym F&Home) na jednym lub dwóch brokerach MQTT."
+version: "1.0.0"
+slug: "mapping_mqtt"
+init: false
+arch:
+  - aarch64
+  - amd64
+  - armv7
+  - armhf
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8098
+panel_icon: "mdi:swap-horizontal-bold"
+panel_title: "MappingMQTT"
+ports:
+  8098/tcp: 8098
+ports_description:
+  8098/tcp: "Panel WWW - MappingMQTT"
+options:
+  ha_mqtt_host: "core-mosquitto"
+  ha_mqtt_port: 1883
+  ha_mqtt_user: ""
+  ha_mqtt_password: ""
+  ha_discovery_prefix: "homeassistant"
+  target_broker_enabled: false
+  target_mqtt_host: ""
+  target_mqtt_port: 1883
+  target_mqtt_user: ""
+  target_mqtt_password: ""
+  target_discovery_prefix: "homeassistant"
+schema:
+  ha_mqtt_host: str
+  ha_mqtt_port: port
+  ha_mqtt_user: str?
+  ha_mqtt_password: password?
+  ha_discovery_prefix: str?
+  target_broker_enabled: bool?
+  target_mqtt_host: str?
+  target_mqtt_port: port?
+  target_mqtt_user: str?
+  target_mqtt_password: password?
+  target_discovery_prefix: str?

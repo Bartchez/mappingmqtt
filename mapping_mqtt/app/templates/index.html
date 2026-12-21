@@ -1,0 +1,1297 @@
+<!DOCTYPE html>
+<html lang="pl" data-bs-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MappingMQTT – Wirtualne encje HA ↔ Broker MQTT</title>
+  <link rel="stylesheet" href="./static/bootstrap.min.css" onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css';">
+  <link rel="stylesheet" href="./static/bootstrap-icons.css" onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css';">
+  <style>
+    :root {
+      --bg-main: #0f141c;
+      --bg-card: #161d28;
+      --bg-card-hover: #1c2534;
+      --border-soft: rgba(255, 255, 255, 0.08);
+      --accent-ha: #18bcf2;
+      --accent-broker: #a78bfa;
+    }
+    body {
+      background-color: var(--bg-main);
+      color: #e6edf3;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+    }
+    .topbar {
+      background: linear-gradient(135deg, #131b26 0%, #192334 100%);
+      border-bottom: 1px solid var(--border-soft);
+      padding: 0.9rem 0;
+    }
+    .brand-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #0ea5e9, #8b5cf6);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.25rem;
+      color: #fff;
+      box-shadow: 0 4px 14px rgba(14, 165, 233, 0.25);
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.35rem 0.75rem;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border-soft);
+    }
+    .status-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    .dot-ok { background-color: #22c55e; box-shadow: 0 0 8px #22c55e; }
+    .dot-err { background-color: #ef4444; box-shadow: 0 0 8px #ef4444; }
+    .dot-off { background-color: #64748b; }
+
+    .card-panel {
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-soft);
+      border-radius: 14px;
+    }
+    .mapping-card {
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-soft);
+      border-radius: 14px;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+    .mapping-card:hover {
+      background-color: var(--bg-card-hover);
+      border-color: rgba(24, 188, 242, 0.35);
+    }
+    .mapping-card.disabled-card {
+      opacity: 0.58;
+    }
+    .side-box {
+      background: rgba(0, 0, 0, 0.22);
+      border: 1px solid var(--border-soft);
+      border-radius: 10px;
+      padding: 0.8rem 0.95rem;
+      height: 100%;
+    }
+    .side-box.ha-side { border-left: 3px solid var(--accent-ha); }
+    .side-box.broker-side { border-left: 3px solid var(--accent-broker); }
+
+    .topic-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.78rem;
+      color: #93c5fd;
+      word-break: break-all;
+    }
+    .state-badge {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.82rem;
+      padding: 0.25rem 0.55rem;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .state-on { background: rgba(34, 197, 94, 0.2); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.4); }
+    .state-off { background: rgba(148, 163, 184, 0.16); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.3); }
+
+    .nav-pills .nav-link {
+      color: #94a3b8;
+      border-radius: 10px;
+      padding: 0.55rem 1rem;
+    }
+    .nav-pills .nav-link.active {
+      background: linear-gradient(135deg, #0284c7, #2563eb);
+      color: #fff;
+    }
+    .form-section-box {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border-soft);
+      border-radius: 12px;
+      padding: 1rem;
+    }
+    .direction-arrow {
+      font-size: 1.45rem;
+      color: #60a5fa;
+    }
+    .log-table td, .log-table th {
+      font-size: 0.82rem;
+      vertical-align: middle;
+    }
+    .toast-container {
+      z-index: 1100;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- TOPBAR -->
+  <header class="topbar sticky-top">
+    <div class="container-xl d-flex flex-wrap align-items-center justify-content-between gap-3">
+      <div class="d-flex align-items-center gap-3">
+        <div class="brand-icon"><i class="bi bi-arrow-left-right"></i></div>
+        <div>
+          <div class="d-flex align-items-center gap-2">
+            <h5 class="mb-0 fw-bold">MappingMQTT</h5>
+            <span class="badge text-bg-secondary" id="appVersion">v1.0.0</span>
+          </div>
+          <small class="text-secondary">Wirtualne encje Home Assistant ↔ Broker MQTT</small>
+        </div>
+      </div>
+
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <div class="status-pill" id="haBrokerPill" title="Główny broker MQTT (Home Assistant)">
+          <span class="status-dot dot-off" id="haBrokerDot"></span>
+          <span>HA Broker: <strong id="haBrokerLabel">...</strong></span>
+        </div>
+        <div class="status-pill d-none" id="targetBrokerPill" title="Drugi (zewnętrzny) broker docelowy">
+          <span class="status-dot dot-off" id="targetBrokerDot"></span>
+          <span>Broker 2: <strong id="targetBrokerLabel">...</strong></span>
+        </div>
+        <button class="btn btn-sm btn-outline-info" onclick="republishDiscovery()" title="Wyślij ponownie konfigurację MQTT Discovery dla wszystkich aktywnych mapowań">
+          <i class="bi bi-broadcast"></i> Odśwież Discovery
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN -->
+  <main class="container-xl py-4">
+    <!-- TABS -->
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+      <ul class="nav nav-pills gap-2" id="mainTabs" role="tablist">
+        <li class="nav-item">
+          <button class="nav-link active" data-bs-toggle="pill" data-bs-target="#tabMappings" type="button">
+            <i class="bi bi-diagram-3 me-1"></i> Mapowania <span class="badge text-bg-dark ms-1" id="mappingsCountBadge">0</span>
+          </button>
+        </li>
+        <li class="nav-item">
+          <button class="nav-link" data-bs-toggle="pill" data-bs-target="#tabLogs" type="button" onclick="loadLogs()">
+            <i class="bi bi-terminal me-1"></i> Logi MQTT
+          </button>
+        </li>
+        <li class="nav-item">
+          <button class="nav-link" data-bs-toggle="pill" data-bs-target="#tabSettings" type="button" onclick="loadSettings()">
+            <i class="bi bi-sliders me-1"></i> Ustawienia brokerów
+          </button>
+        </li>
+      </ul>
+
+      <div class="d-flex align-items-center gap-2">
+        <button class="btn btn-primary" onclick="openMappingModal()">
+          <i class="bi bi-plus-lg me-1"></i> Nowa wirtualna encja / mapowanie
+        </button>
+      </div>
+    </div>
+
+    <div class="tab-content">
+      <!-- TAB 1: MAPPINGS -->
+      <div class="tab-pane fade show active" id="tabMappings">
+        <div class="card-panel p-3 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <div class="input-group" style="max-width: 360px;">
+            <span class="input-group-text bg-transparent border-secondary-subtle"><i class="bi bi-search"></i></span>
+            <input type="text" class="form-control bg-transparent border-secondary-subtle" id="searchInput" placeholder="Szukaj po nazwie, typie lub temacie..." oninput="renderMappings()">
+          </div>
+          <div class="d-flex align-items-center gap-2">
+            <select class="form-select form-select-sm bg-dark border-secondary-subtle" id="filterType" onchange="renderMappings()" style="width: auto;">
+              <option value="">Wszystkie typy HA</option>
+              <option value="switch">switch</option>
+              <option value="light">light</option>
+              <option value="sensor">sensor</option>
+              <option value="binary_sensor">binary_sensor</option>
+            </select>
+            <button class="btn btn-sm btn-outline-secondary" onclick="loadMappings()">
+              <i class="bi bi-arrow-clockwise"></i>
+            </button>
+          </div>
+        </div>
+
+        <div id="mappingsList" class="d-flex flex-column gap-3">
+          <div class="text-center text-secondary py-5">Ładowanie mapowań...</div>
+        </div>
+      </div>
+
+      <!-- TAB 2: LOGS -->
+      <div class="tab-pane fade" id="tabLogs">
+        <div class="card-panel p-3">
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <div>
+              <h6 class="mb-0 fw-semibold">Podgląd zdarzeń MQTT na żywo</h6>
+              <small class="text-secondary">Ostatnie 200 przetłumaczonych komunikatów między wirtualnymi encjami HA a brokerem.</small>
+            </div>
+            <div class="d-flex gap-2">
+              <button class="btn btn-sm btn-outline-secondary" onclick="loadLogs()">
+                <i class="bi bi-arrow-clockwise"></i> Odśwież
+              </button>
+              <button class="btn btn-sm btn-outline-danger" onclick="clearLogs()">
+                <i class="bi bi-trash"></i> Wyczyść logi
+              </button>
+            </div>
+          </div>
+          <div class="table-responsive">
+            <table class="table table-dark table-hover table-sm log-table mb-0">
+              <thead>
+                <tr>
+                  <th>Czas</th>
+                  <th>Encja</th>
+                  <th>Kierunek</th>
+                  <th>Źródło (temat → wartość)</th>
+                  <th>Cel (temat → wartość)</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="logsTableBody">
+                <tr><td colspan="6" class="text-center text-secondary py-4">Brak zdarzeń</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: SETTINGS -->
+      <div class="tab-pane fade" id="tabSettings">
+        <div class="row g-4">
+          <div class="col-lg-8">
+            <div class="card-panel p-4">
+              <h5 class="mb-3"><i class="bi bi-hdd-network me-2 text-info"></i>Konfiguracja brokerów MQTT</h5>
+              <form id="settingsForm" onsubmit="saveSettings(event)">
+                <div class="form-section-box mb-3">
+                  <h6 class="text-info mb-3"><i class="bi bi-house-door me-1"></i> Broker 1 – Główny broker Home Assistant</h6>
+                  <div class="row g-3">
+                    <div class="col-md-6">
+                      <label class="form-label">Host / IP</label>
+                      <input type="text" class="form-control" id="set_ha_host" placeholder="core-mosquitto lub 192.168.1.21" required>
+                    </div>
+                    <div class="col-md-3">
+                      <label class="form-label">Port</label>
+                      <input type="number" class="form-control" id="set_ha_port" value="1883" required>
+                    </div>
+                    <div class="col-md-3">
+                      <label class="form-label">Prefix Discovery</label>
+                      <input type="text" class="form-control" id="set_ha_prefix" value="homeassistant">
+                    </div>
+                    <div class="col-md-6">
+                      <label class="form-label">Użytkownik</label>
+                      <input type="text" class="form-control" id="set_ha_user" placeholder="(opcjonalnie)">
+                    </div>
+                    <div class="col-md-6">
+                      <label class="form-label">Hasło</label>
+                      <input type="password" class="form-control" id="set_ha_pass" placeholder="(opcjonalnie)">
+                    </div>
+                  </div>
+                </div>
+
+                <div class="form-section-box mb-3">
+                  <div class="d-flex align-items-center justify-content-between mb-3">
+                    <h6 class="mb-0" style="color: var(--accent-broker);"><i class="bi bi-diagram-2 me-1"></i> Broker 2 – Opcjonalny zewnętrzny broker docelowy</h6>
+                    <div class="form-check form-switch m-0">
+                      <input class="form-check-input" type="checkbox" id="set_target_enabled" onchange="toggleTargetBrokerFields()">
+                      <label class="form-check-label" for="set_target_enabled">Włącz tryb 2 brokerów (mostek)</label>
+                    </div>
+                  </div>
+                  <p class="small text-secondary mb-3">
+                    Gdy wyłączone, wirtualne encje HA są mapowane do tematów/encji na tym samym głównym brokerze HA.
+                    Gdy włączone, dodatek łączy się z drugim brokerem i tłumaczy ruch między nimi.
+                  </p>
+                  <div class="row g-3" id="targetBrokerFields">
+                    <div class="col-md-6">
+                      <label class="form-label">Host / IP docelowego brokera</label>
+                      <input type="text" class="form-control" id="set_target_host" placeholder="np. 192.168.1.50">
+                    </div>
+                    <div class="col-md-3">
+                      <label class="form-label">Port</label>
+                      <input type="number" class="form-control" id="set_target_port" value="1883">
+                    </div>
+                    <div class="col-md-3">
+                      <label class="form-label">Prefix Discovery</label>
+                      <input type="text" class="form-control" id="set_target_prefix" value="homeassistant">
+                    </div>
+                    <div class="col-md-6">
+                      <label class="form-label">Użytkownik</label>
+                      <input type="text" class="form-control" id="set_target_user" placeholder="(opcjonalnie)">
+                    </div>
+                    <div class="col-md-6">
+                      <label class="form-label">Hasło</label>
+                      <input type="password" class="form-control" id="set_target_pass" placeholder="(opcjonalnie)">
+                    </div>
+                  </div>
+                </div>
+
+                <div class="d-flex justify-content-end">
+                  <button type="submit" class="btn btn-primary">
+                    <i class="bi bi-save me-1"></i> Zapisz i połącz ponownie
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <div class="col-lg-4">
+            <div class="card-panel p-4">
+              <h5 class="mb-3"><i class="bi bi-file-earmark-code me-2 text-warning"></i>Kopia zapasowa</h5>
+              <p class="small text-secondary">
+                Możesz wyeksportować wszystkie zdefiniowane wirtualne encje i mapowania do pliku JSON albo zaimportować je na innej instancji HA.
+              </p>
+              <div class="d-grid gap-2">
+                <button class="btn btn-outline-light" onclick="exportConfig()">
+                  <i class="bi bi-download me-1"></i> Eksportuj mapowania (JSON)
+                </button>
+                <label class="btn btn-outline-warning mb-0">
+                  <i class="bi bi-upload me-1"></i> Importuj mapowania (JSON)
+                  <input type="file" id="importFileInput" accept=".json" class="d-none" onchange="importConfig(event)">
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- MODAL: CREATE / EDIT MAPPING -->
+  <div class="modal fade" id="mappingModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+      <div class="modal-content bg-dark border-secondary-subtle">
+        <div class="modal-header border-secondary-subtle">
+          <h5 class="modal-title" id="mappingModalTitle">Nowa wirtualna encja i mapowanie</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <form id="mappingForm" onsubmit="saveMapping(event)">
+          <div class="modal-body">
+            <input type="hidden" id="map_id">
+            <div class="row g-4">
+              <!-- LEWA KOLUMNA: STRONA HA -->
+              <div class="col-lg-6">
+                <div class="form-section-box h-100" style="border-top: 3px solid var(--accent-ha);">
+                  <h6 class="text-info mb-3"><i class="bi bi-house-gear me-1"></i> 1. Wirtualna encja w Home Assistant</h6>
+
+                  <div class="mb-3">
+                    <label class="form-label">Nazwa encji w HA <span class="text-danger">*</span></label>
+                    <input type="text" class="form-control" id="ha_name" placeholder="np. Lampa Taras" required oninput="updatePreview()">
+                  </div>
+
+                  <div class="row g-2 mb-3">
+                    <div class="col-md-6">
+                      <label class="form-label">Typ encji HA <span class="text-danger">*</span></label>
+                      <select class="form-select" id="ha_entity_type" onchange="onHaTypeChange()">
+                        <option value="switch">switch (Przełącznik)</option>
+                        <option value="light">light (Światło)</option>
+                        <option value="sensor">sensor (Czujnik wartości)</option>
+                        <option value="binary_sensor">binary_sensor (Czujnik binarny)</option>
+                      </select>
+                    </div>
+                    <div class="col-md-6">
+                      <label class="form-label">Urządzenie / Grupa w HA</label>
+                      <input type="text" class="form-control" id="ha_device_name" placeholder="MappingMQTT" value="MappingMQTT">
+                    </div>
+                  </div>
+
+                  <div class="row g-2 mb-3">
+                    <div class="col-md-6">
+                      <label class="form-label">Unique ID (opcjonalne)</label>
+                      <input type="text" class="form-control" id="ha_unique_id" placeholder="auto z nazwy, np. lampa_taras" oninput="updatePreview()">
+                    </div>
+                    <div class="col-md-6">
+                      <label class="form-label">Ikona MDI (opcjonalne)</label>
+                      <input type="text" class="form-control" id="ha_icon" placeholder="np. mdi:lightbulb">
+                    </div>
+                  </div>
+
+                  <div class="row g-2 mb-3">
+                    <div class="col-md-6">
+                      <label class="form-label">Device Class (opcjonalne)</label>
+                      <input type="text" class="form-control" id="ha_device_class" placeholder="np. temperature, outlet, motion">
+                    </div>
+                    <div class="col-md-6" id="ha_unit_wrap">
+                      <label class="form-label">Jednostka (dla sensor)</label>
+                      <input type="text" class="form-control" id="ha_unit" placeholder="np. °C, W, %, kWh">
+                    </div>
+                  </div>
+
+                  <div class="mb-2">
+                    <label class="form-label">Stan początkowy (opcjonalne)</label>
+                    <input type="text" class="form-control" id="ha_initial_state" placeholder="np. OFF lub 0">
+                  </div>
+                </div>
+              </div>
+
+              <!-- PRAWA KOLUMNA: STRONA BROKERA -->
+              <div class="col-lg-6">
+                <div class="form-section-box h-100" style="border-top: 3px solid var(--accent-broker);">
+                  <h6 class="mb-3" style="color: var(--accent-broker);"><i class="bi bi-broadcast-pin me-1"></i> 2. Mapowanie po stronie brokera MQTT</h6>
+
+                  <div class="mb-3">
+                    <label class="form-label">Tryb mapowania na brokerze</label>
+                    <select class="form-select" id="br_mode" onchange="onBrokerModeChange()">
+                      <option value="raw_topic">Własny temat MQTT + typ danych (payload)</option>
+                      <option value="broker_entity">Encja MQTT Discovery na brokerze (własna nazwa i typ / F&amp;Home)</option>
+                    </select>
+                  </div>
+
+                  <!-- Pola specyficzne dla trybu broker_entity -->
+                  <div id="brokerEntitySection" class="p-3 rounded mb-3 d-none" style="background: rgba(167, 139, 250, 0.08); border: 1px solid rgba(167, 139, 250, 0.25);">
+                    <div class="row g-2 mb-2">
+                      <div class="col-md-6">
+                        <label class="form-label">Nazwa encji na brokerze</label>
+                        <input type="text" class="form-control" id="br_entity_name" placeholder="np. Przekaźnik Taras" oninput="updatePreview()">
+                      </div>
+                      <div class="col-md-6">
+                        <label class="form-label">Typ encji na brokerze</label>
+                        <select class="form-select" id="br_entity_type" onchange="onBrokerProfileChange()">
+                          <option value="switch">switch</option>
+                          <option value="light">light</option>
+                          <option value="sensor">sensor</option>
+                          <option value="binary_sensor">binary_sensor</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="row g-2">
+                      <div class="col-md-6">
+                        <label class="form-label">Urządzenie na brokerze</label>
+                        <input type="text" class="form-control" id="br_device_name" placeholder="MappingMQTT Bridge">
+                      </div>
+                      <div class="col-md-6">
+                        <label class="form-label">Profil Discovery</label>
+                        <select class="form-select" id="br_discovery_profile" onchange="onBrokerProfileChange()">
+                          <option value="standard_ha">Standardowy HA MQTT Discovery</option>
+                          <option value="fhome_switch">F&amp;Home Switch (r1s1_wp / RCH1)</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Tematy brokera -->
+                  <div class="row g-2 mb-3">
+                    <div class="col-md-6">
+                      <label class="form-label">Temat stanu na brokerze <span id="br_state_req" class="text-danger">*</span></label>
+                      <input type="text" class="form-control" id="br_state_topic" placeholder="np. moj_broker/taras/lampa" oninput="updatePreview()">
+                    </div>
+                    <div class="col-md-6">
+                      <label class="form-label">Temat komend (opcjonalny)</label>
+                      <input type="text" class="form-control" id="br_command_topic" placeholder="puste = ten sam temat / auto" oninput="updatePreview()">
+                    </div>
+                  </div>
+
+                  <!-- Typ danych payloadu -->
+                  <div id="payloadFormatSection">
+                    <div class="row g-2 mb-3">
+                      <div class="col-md-6">
+                        <label class="form-label">Typ danych na brokerze</label>
+                        <select class="form-select" id="br_payload_type" onchange="onPayloadTypeChange()">
+                          <option value="bool">bool (dwustanowy ON/OFF, 1/0...)</option>
+                          <option value="int">int (liczba całkowita)</option>
+                          <option value="float">float (liczba zmiennoprzecinkowa)</option>
+                          <option value="string">string (tekst 1:1)</option>
+                          <option value="json">json (wybrany klucz JSON)</option>
+                        </select>
+                      </div>
+                      <div class="col-md-6">
+                        <label class="form-label">Kierunek mapowania</label>
+                        <select class="form-select" id="br_direction">
+                          <option value="bidirectional">Dwukierunkowe (HA ⇄ Broker)</option>
+                          <option value="ha_to_broker">Tylko HA → Broker</option>
+                          <option value="broker_to_ha">Tylko Broker → HA</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <!-- JSON options -->
+                    <div class="row g-2 mb-3 d-none" id="jsonOptionsRow">
+                      <div class="col-md-6">
+                        <label class="form-label">Klucz JSON</label>
+                        <input type="text" class="form-control" id="br_json_key" placeholder="np. state, RCH1, temp">
+                      </div>
+                      <div class="col-md-6">
+                        <label class="form-label">Typ wartości w kluczu JSON</label>
+                        <select class="form-select" id="br_json_value_type" onchange="onPayloadTypeChange()">
+                          <option value="bool">bool</option>
+                          <option value="int">int</option>
+                          <option value="float">float</option>
+                          <option value="string">string</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <!-- BOOL options -->
+                    <div class="mb-3" id="boolOptionsRow">
+                      <div class="d-flex justify-content-between align-items-center mb-1">
+                        <label class="form-label mb-0">Wartości dla ON / OFF na brokerze</label>
+                        <div class="btn-group btn-group-sm">
+                          <button type="button" class="btn btn-outline-secondary py-0" onclick="setBoolPreset('1','0')">1 / 0</button>
+                          <button type="button" class="btn btn-outline-secondary py-0" onclick="setBoolPreset('ON','OFF')">ON / OFF</button>
+                          <button type="button" class="btn btn-outline-secondary py-0" onclick="setBoolPreset('true','false')">true / false</button>
+                        </div>
+                      </div>
+                      <div class="row g-2">
+                        <div class="col-6">
+                          <input type="text" class="form-control" id="br_on_value" value="1" placeholder="Wartość ON">
+                        </div>
+                        <div class="col-6">
+                          <input type="text" class="form-control" id="br_off_value" value="0" placeholder="Wartość OFF">
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- NUMBER options -->
+                    <div class="row g-2 mb-3 d-none" id="numOptionsRow">
+                      <div class="col-4">
+                        <label class="form-label">Mnożnik (scale)</label>
+                        <input type="number" step="any" class="form-control" id="br_scale" value="1">
+                      </div>
+                      <div class="col-4">
+                        <label class="form-label">Offset (+/-)</label>
+                        <input type="number" step="any" class="form-control" id="br_offset" value="0">
+                      </div>
+                      <div class="col-4">
+                        <label class="form-label">Miejsca po przec.</label>
+                        <input type="number" min="0" max="6" class="form-control" id="br_decimals" value="2">
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="d-flex align-items-center justify-content-between mt-2">
+                    <div class="form-check form-switch">
+                      <input class="form-check-input" type="checkbox" id="br_retain" checked>
+                      <label class="form-check-label" for="br_retain">Flaga Retain na brokerze</label>
+                    </div>
+                    <div class="form-check form-switch">
+                      <input class="form-check-input" type="checkbox" id="map_enabled" checked>
+                      <label class="form-check-label" for="map_enabled">Aktywne</label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- PODGLĄD TEMATÓW -->
+            <div class="mt-3 p-3 rounded" style="background: rgba(0,0,0,0.28); border: 1px dashed var(--border-soft);">
+              <div class="small text-secondary mb-1"><i class="bi bi-eye me-1"></i> Podgląd ścieżek MQTT:</div>
+              <div class="row g-2 small">
+                <div class="col-md-6">
+                  <div>HA State: <span class="topic-code" id="prevHaState">-</span></div>
+                  <div>HA Cmd: <span class="topic-code" id="prevHaCmd">-</span></div>
+                </div>
+                <div class="col-md-6">
+                  <div>Broker State: <span class="topic-code" id="prevBrState">-</span></div>
+                  <div>Broker Cmd: <span class="topic-code" id="prevBrCmd">-</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="modal-footer border-secondary-subtle">
+            <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Anuluj</button>
+            <button type="submit" class="btn btn-primary">
+              <i class="bi bi-check-lg me-1"></i> Zapisz mapowanie
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: TEST MAPPING -->
+  <div class="modal fade" id="testModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+      <div class="modal-content bg-dark border-secondary-subtle">
+        <div class="modal-header border-secondary-subtle">
+          <h5 class="modal-title"><i class="bi bi-play-circle me-1 text-info"></i> Test mapowania: <span id="testModalName"></span></h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <input type="hidden" id="test_map_id">
+          <div class="mb-3">
+            <label class="form-label">Kierunek testu</label>
+            <select class="form-select" id="test_direction">
+              <option value="ha_to_broker">HA → Broker (symuluj zmianę wirtualnej encji HA)</option>
+              <option value="broker_to_ha">Broker → HA (symuluj wiadomość przychodzącą z brokera)</option>
+            </select>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Wartość do wysłania</label>
+            <input type="text" class="form-control" id="test_value" placeholder="np. ON, OFF, 1, 0, 22.5, {&quot;RCH1&quot;:&quot;1&quot;}">
+            <div class="d-flex flex-wrap gap-1 mt-2" id="testQuickButtons">
+              <button type="button" class="btn btn-sm btn-outline-success" onclick="sendQuickTest('ON')">ON</button>
+              <button type="button" class="btn btn-sm btn-outline-secondary" onclick="sendQuickTest('OFF')">OFF</button>
+              <button type="button" class="btn btn-sm btn-outline-info" onclick="sendQuickTest('1')">1</button>
+              <button type="button" class="btn btn-sm btn-outline-info" onclick="sendQuickTest('0')">0</button>
+              <button type="button" class="btn btn-sm btn-outline-warning" onclick="sendQuickTest('21.5')">21.5</button>
+            </div>
+          </div>
+          <div id="testResultBox" class="alert alert-secondary d-none small mb-0"></div>
+        </div>
+        <div class="modal-footer border-secondary-subtle">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Zamknij</button>
+          <button type="button" class="btn btn-primary" onclick="runTestMapping()">
+            <i class="bi bi-send me-1"></i> Wyślij test
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div class="toast-container position-fixed bottom-0 end-0 p-3" id="toastContainer"></div>
+
+  <script src="./static/bootstrap.bundle.min.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js';"></script>
+  <script>
+    const API_BASE = (() => {
+      let path = window.location.pathname;
+      if (!path.endsWith('/')) path += '/';
+      return path + 'api';
+    })();
+
+    let allMappings = [];
+    let mappingModalInst = null;
+    let testModalInst = null;
+
+    function esc(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function slugifyJs(str) {
+      const map = {'ą':'a','ć':'c','ę':'e','ł':'l','ń':'n','ó':'o','ś':'s','ź':'z','ż':'z'};
+      return String(str || '').toLowerCase()
+        .replace(/[ąćęłńóśźż]/g, ch => map[ch] || ch)
+        .replace(/[^a-z0-9_]+/g, '_')
+        .replace(/_+/g, '_')
+        .replace(/^_|_$/g, '') || 'encja';
+    }
+
+    function showToast(message, type = 'info') {
+      const colors = { success: 'text-bg-success', danger: 'text-bg-danger', warning: 'text-bg-warning', info: 'text-bg-primary' };
+      const el = document.createElement('div');
+      el.className = `toast align-items-center ${colors[type] || colors.info} border-0`;
+      el.setAttribute('role', 'alert');
+      el.innerHTML = `<div class="d-flex"><div class="toast-body">${esc(message)}</div><button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button></div>`;
+      document.getElementById('toastContainer').appendChild(el);
+      const t = new bootstrap.Toast(el, { delay: 3200 });
+      t.show();
+      el.addEventListener('hidden.bs.toast', () => el.remove());
+    }
+
+    async function apiFetch(path, options = {}) {
+      const res = await fetch(API_BASE + path, {
+        headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+        ...options
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || `Błąd HTTP ${res.status}`);
+      }
+      return data;
+    }
+
+    async function loadStatus() {
+      try {
+        const st = await apiFetch('/status');
+        document.getElementById('appVersion').textContent = 'v' + st.version;
+        document.getElementById('mappingsCountBadge').textContent = `${st.mappings_enabled}/${st.mappings_total}`;
+
+        const ha = st.mqtt.ha;
+        const haDot = document.getElementById('haBrokerDot');
+        haDot.className = 'status-dot ' + (ha.connected ? 'dot-ok' : 'dot-err');
+        document.getElementById('haBrokerLabel').textContent = ha.connected
+          ? `${ha.host}:${ha.port}`
+          : `${ha.host || 'brak'} (rozłączony)`;
+
+        const tPill = document.getElementById('targetBrokerPill');
+        if (st.mqtt.dual_mode) {
+          tPill.classList.remove('d-none');
+          const tgt = st.mqtt.target;
+          document.getElementById('targetBrokerDot').className = 'status-dot ' + (tgt.connected ? 'dot-ok' : 'dot-err');
+          document.getElementById('targetBrokerLabel').textContent = tgt.connected
+            ? `${tgt.host}:${tgt.port}`
+            : `${tgt.host} (rozłączony)`;
+        } else {
+          tPill.classList.add('d-none');
+        }
+      } catch (e) {
+        console.error('Status error:', e);
+      }
+    }
+
+    async function loadMappings() {
+      try {
+        const data = await apiFetch('/mappings');
+        allMappings = data.mappings || [];
+        renderMappings();
+      } catch (e) {
+        showToast('Nie udało się pobrać mapowań: ' + e.message, 'danger');
+      }
+    }
+
+    function typeBadge(t) {
+      const colors = {
+        switch: 'bg-primary',
+        light: 'bg-warning text-dark',
+        sensor: 'bg-info text-dark',
+        binary_sensor: 'bg-success'
+      };
+      return `<span class="badge ${colors[t] || 'bg-secondary'}">${esc(t)}</span>`;
+    }
+
+    function directionIcon(d) {
+      if (d === 'ha_to_broker') return '<i class="bi bi-arrow-right direction-arrow" title="Tylko HA → Broker"></i>';
+      if (d === 'broker_to_ha') return '<i class="bi bi-arrow-left direction-arrow" title="Tylko Broker → HA"></i>';
+      return '<i class="bi bi-arrow-left-right direction-arrow" title="Dwukierunkowe HA ⇄ Broker"></i>';
+    }
+
+    function statePill(val) {
+      if (val === undefined || val === null || val === '') {
+        return '<span class="state-badge text-secondary">—</span>';
+      }
+      const upper = String(val).toUpperCase();
+      if (upper === 'ON' || upper === '1' || upper === 'TRUE') {
+        return `<span class="state-badge state-on">${esc(val)}</span>`;
+      }
+      if (upper === 'OFF' || upper === '0' || upper === 'FALSE') {
+        return `<span class="state-badge state-off">${esc(val)}</span>`;
+      }
+      return `<span class="state-badge">${esc(val)}</span>`;
+    }
+
+    function renderMappings() {
+      const container = document.getElementById('mappingsList');
+      const q = (document.getElementById('searchInput').value || '').toLowerCase().trim();
+      const fType = document.getElementById('filterType').value;
+
+      const filtered = allMappings.filter(m => {
+        if (fType && m.ha.entity_type !== fType) return false;
+        if (!q) return true;
+        const hay = [
+          m.ha.name, m.ha.entity_type, m.ha.unique_id, m.ha.device_name,
+          m.broker.entity_name, m.broker.entity_type, m.broker.state_topic, m.broker.command_topic,
+          m.computed?.broker_state_topic
+        ].join(' ').toLowerCase();
+        return hay.includes(q);
+      });
+
+      if (!filtered.length) {
+        container.innerHTML = `
+          <div class="card-panel text-center py-5 px-3">
+            <i class="bi bi-diagram-3 display-5 text-secondary mb-3 d-block"></i>
+            <h5>Brak mapowań</h5>
+            <p class="text-secondary mb-3">Dodaj swoją pierwszą wirtualną encję Home Assistant i zmapuj ją do brokera MQTT.</p>
+            <button class="btn btn-primary" onclick="openMappingModal()">
+              <i class="bi bi-plus-lg me-1"></i> Utwórz pierwsze mapowanie
+            </button>
+          </div>`;
+        return;
+      }
+
+      container.innerHTML = filtered.map(m => {
+        const rt = m.runtime || {};
+        const comp = m.computed || {};
+        const isEntityMode = m.broker.mode === 'broker_entity';
+        const brokerTitle = isEntityMode
+          ? `${esc(m.broker.entity_name)} ${typeBadge(m.broker.entity_type)} <span class="badge text-bg-secondary">${esc(m.broker.discovery_profile)}</span>`
+          : `<span class="badge text-bg-dark border border-secondary-subtle">Temat: ${esc(m.broker.payload_type)}</span>` +
+            (m.broker.payload_type === 'json' && m.broker.json_key ? ` <span class="badge text-bg-secondary">.${esc(m.broker.json_key)}</span>` : '');
+
+        const quickToggleBtn = ['switch', 'light'].includes(m.ha.entity_type)
+          ? `<button class="btn btn-sm btn-outline-success" onclick="quickFlip('${m.id}')" title="Przełącz ON/OFF"><i class="bi bi-power"></i></button>`
+          : '';
+
+        return `
+          <div class="mapping-card p-3 ${m.enabled ? '' : 'disabled-card'}">
+            <div class="row g-3 align-items-center">
+              <!-- LEWA: HA -->
+              <div class="col-lg-5">
+                <div class="side-box ha-side">
+                  <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+                    <div>
+                      <span class="fw-semibold fs-6">${esc(m.ha.name)}</span>
+                      <div class="mt-1 d-flex flex-wrap gap-1 align-items-center">
+                        ${typeBadge(m.ha.entity_type)}
+                        <span class="badge text-bg-dark border border-secondary-subtle">${esc(m.ha.device_name)}</span>
+                        ${m.ha.unit_of_measurement ? `<span class="badge text-bg-secondary">${esc(m.ha.unit_of_measurement)}</span>` : ''}
+                      </div>
+                    </div>
+                    <div class="text-end">
+                      <div class="small text-secondary mb-1">Stan HA</div>
+                      ${statePill(rt.ha_state)}
+                    </div>
+                  </div>
+                  <div class="mt-2 topic-code">
+                    <i class="bi bi-tag me-1 text-secondary"></i>${esc(comp.ha_state_topic)}
+                  </div>
+                </div>
+              </div>
+
+              <!-- ŚRODEK: KIERUNEK -->
+              <div class="col-lg-1 text-center">
+                ${directionIcon(m.broker.direction)}
+                <div class="small text-secondary mt-1" style="font-size: 0.72rem;">
+                  ${rt.last_updated ? esc(rt.last_updated) : 'oczekuje'}
+                </div>
+              </div>
+
+              <!-- PRAWA: BROKER -->
+              <div class="col-lg-6">
+                <div class="side-box broker-side">
+                  <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+                    <div>
+                      <div class="d-flex flex-wrap align-items-center gap-1">${brokerTitle}</div>
+                      <div class="mt-2 topic-code">
+                        <i class="bi bi-broadcast me-1 text-secondary"></i>${esc(comp.broker_state_topic)}
+                      </div>
+                      ${comp.broker_command_topic && comp.broker_command_topic !== comp.broker_state_topic
+                        ? `<div class="topic-code text-info"><i class="bi bi-terminal me-1 text-secondary"></i>cmd: ${esc(comp.broker_command_topic)}</div>`
+                        : ''}
+                    </div>
+                    <div class="text-end">
+                      <div class="small text-secondary mb-1">Broker</div>
+                      ${statePill(rt.broker_state)}
+                    </div>
+                  </div>
+
+                  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3 pt-2 border-top border-secondary-subtle">
+                    <div class="small text-secondary">
+                      ${m.broker.payload_type === 'bool' ? `ON=<code>${esc(m.broker.on_value)}</code> / OFF=<code>${esc(m.broker.off_value)}</code>` : ''}
+                      ${(m.broker.payload_type === 'int' || m.broker.payload_type === 'float') ? `scale=<code>${esc(m.broker.scale)}</code>, offset=<code>${esc(m.broker.offset)}</code>` : ''}
+                      ${rt.count ? ` · <i class="bi bi-activity"></i> ${rt.count}` : ''}
+                    </div>
+                    <div class="btn-group btn-group-sm">
+                      ${quickToggleBtn}
+                      <button class="btn btn-outline-info" onclick="openTestModal('${m.id}')" title="Testuj mapowanie"><i class="bi bi-play-fill"></i> Test</button>
+                      <button class="btn btn-outline-light" onclick="openMappingModal('${m.id}')" title="Edytuj"><i class="bi bi-pencil"></i></button>
+                      <button class="btn btn-outline-secondary" onclick="duplicateMapping('${m.id}')" title="Duplikuj"><i class="bi bi-copy"></i></button>
+                      <button class="btn btn-outline-${m.enabled ? 'warning' : 'success'}" onclick="toggleMapping('${m.id}')" title="${m.enabled ? 'Wyłącz' : 'Włącz'}">
+                        <i class="bi bi-${m.enabled ? 'pause-fill' : 'play-fill'}"></i>
+                      </button>
+                      <button class="btn btn-outline-danger" onclick="deleteMapping('${m.id}')" title="Usuń"><i class="bi bi-trash"></i></button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function openMappingModal(id = null) {
+      const form = document.getElementById('mappingForm');
+      form.reset();
+      document.getElementById('map_id').value = '';
+      document.getElementById('ha_device_name').value = 'MappingMQTT';
+      document.getElementById('br_device_name').value = 'MappingMQTT Bridge';
+      document.getElementById('br_on_value').value = '1';
+      document.getElementById('br_off_value').value = '0';
+      document.getElementById('br_scale').value = '1';
+      document.getElementById('br_offset').value = '0';
+      document.getElementById('br_decimals').value = '2';
+      document.getElementById('br_retain').checked = true;
+      document.getElementById('map_enabled').checked = true;
+
+      if (id) {
+        const m = allMappings.find(x => x.id === id);
+        if (!m) return;
+        document.getElementById('mappingModalTitle').textContent = 'Edytuj mapowanie: ' + m.ha.name;
+        document.getElementById('map_id').value = m.id;
+        document.getElementById('map_enabled').checked = !!m.enabled;
+
+        document.getElementById('ha_name').value = m.ha.name || '';
+        document.getElementById('ha_entity_type').value = m.ha.entity_type || 'switch';
+        document.getElementById('ha_device_name').value = m.ha.device_name || 'MappingMQTT';
+        document.getElementById('ha_unique_id').value = m.ha.unique_id || '';
+        document.getElementById('ha_device_class').value = m.ha.device_class || '';
+        document.getElementById('ha_unit').value = m.ha.unit_of_measurement || '';
+        document.getElementById('ha_icon').value = m.ha.icon || '';
+        document.getElementById('ha_initial_state').value = m.ha.initial_state || '';
+
+        document.getElementById('br_mode').value = m.broker.mode || 'raw_topic';
+        document.getElementById('br_entity_name').value = m.broker.entity_name || '';
+        document.getElementById('br_entity_type').value = m.broker.entity_type || m.ha.entity_type || 'switch';
+        document.getElementById('br_device_name').value = m.broker.device_name || 'MappingMQTT Bridge';
+        document.getElementById('br_discovery_profile').value = m.broker.discovery_profile || 'standard_ha';
+        document.getElementById('br_state_topic').value = m.broker.state_topic || '';
+        document.getElementById('br_command_topic').value = m.broker.command_topic || '';
+        document.getElementById('br_payload_type').value = m.broker.payload_type || 'bool';
+        document.getElementById('br_json_key').value = m.broker.json_key || '';
+        document.getElementById('br_json_value_type').value = m.broker.json_value_type || 'string';
+        document.getElementById('br_on_value').value = m.broker.on_value ?? '1';
+        document.getElementById('br_off_value').value = m.broker.off_value ?? '0';
+        document.getElementById('br_scale').value = m.broker.scale ?? 1;
+        document.getElementById('br_offset').value = m.broker.offset ?? 0;
+        document.getElementById('br_decimals').value = m.broker.decimals ?? 2;
+        document.getElementById('br_retain').checked = !!m.broker.retain;
+        document.getElementById('br_direction').value = m.broker.direction || 'bidirectional';
+      } else {
+        document.getElementById('mappingModalTitle').textContent = 'Nowa wirtualna encja i mapowanie';
+      }
+
+      onHaTypeChange();
+      onBrokerModeChange();
+      onPayloadTypeChange();
+      updatePreview();
+      mappingModalInst.show();
+    }
+
+    function onHaTypeChange() {
+      const haType = document.getElementById('ha_entity_type').value;
+      document.getElementById('ha_unit_wrap').classList.toggle('d-none', haType !== 'sensor');
+      if (!document.getElementById('map_id').value) {
+        if (haType === 'sensor') {
+          document.getElementById('br_payload_type').value = 'float';
+        } else {
+          document.getElementById('br_payload_type').value = 'bool';
+        }
+        onPayloadTypeChange();
+      }
+    }
+
+    function onBrokerModeChange() {
+      const mode = document.getElementById('br_mode').value;
+      const isEntity = mode === 'broker_entity';
+      document.getElementById('brokerEntitySection').classList.toggle('d-none', !isEntity);
+      document.getElementById('br_state_req').classList.toggle('d-none', isEntity);
+      onBrokerProfileChange();
+      updatePreview();
+    }
+
+    function onBrokerProfileChange() {
+      const mode = document.getElementById('br_mode').value;
+      const profile = document.getElementById('br_discovery_profile').value;
+      const bType = document.getElementById('br_entity_type').value;
+      const isFhome = mode === 'broker_entity' && profile === 'fhome_switch' && bType === 'switch';
+      document.getElementById('payloadFormatSection').style.opacity = isFhome ? '0.55' : '1';
+      updatePreview();
+    }
+
+    function onPayloadTypeChange() {
+      const pt = document.getElementById('br_payload_type').value;
+      const isJson = pt === 'json';
+      document.getElementById('jsonOptionsRow').classList.toggle('d-none', !isJson);
+      const eff = isJson ? document.getElementById('br_json_value_type').value : pt;
+      document.getElementById('boolOptionsRow').classList.toggle('d-none', eff !== 'bool');
+      document.getElementById('numOptionsRow').classList.toggle('d-none', eff !== 'int' && eff !== 'float');
+    }
+
+    function setBoolPreset(onV, offV) {
+      document.getElementById('br_on_value').value = onV;
+      document.getElementById('br_off_value').value = offV;
+    }
+
+    function updatePreview() {
+      const haName = document.getElementById('ha_name').value.trim();
+      const uid = slugifyJs(document.getElementById('ha_unique_id').value.trim() || haName);
+      document.getElementById('prevHaState').textContent = `mapping_mqtt/virtual/${uid}/state`;
+      document.getElementById('prevHaCmd').textContent = `mapping_mqtt/virtual/${uid}/set`;
+
+      const mode = document.getElementById('br_mode').value;
+      const st = document.getElementById('br_state_topic').value.trim();
+      const cmd = document.getElementById('br_command_topic').value.trim();
+
+      if (mode === 'broker_entity') {
+        const bSlug = slugifyJs(document.getElementById('br_entity_name').value.trim() || uid);
+        document.getElementById('prevBrState').textContent = st || `mapping_mqtt/broker/${bSlug}/state`;
+        document.getElementById('prevBrCmd').textContent = cmd || `mapping_mqtt/broker/${bSlug}/set`;
+      } else {
+        const effSt = st || `mapping_mqtt/raw/${uid}`;
+        document.getElementById('prevBrState').textContent = effSt;
+        document.getElementById('prevBrCmd').textContent = cmd || effSt;
+      }
+    }
+
+    async function saveMapping(e) {
+      e.preventDefault();
+      const id = document.getElementById('map_id').value;
+      const mode = document.getElementById('br_mode').value;
+      const stateTopic = document.getElementById('br_state_topic').value.trim();
+
+      if (mode === 'raw_topic' && !stateTopic) {
+        showToast('Podaj temat stanu na brokerze MQTT.', 'warning');
+        return;
+      }
+
+      const payload = {
+        enabled: document.getElementById('map_enabled').checked,
+        ha: {
+          name: document.getElementById('ha_name').value.trim(),
+          entity_type: document.getElementById('ha_entity_type').value,
+          device_name: document.getElementById('ha_device_name').value.trim(),
+          unique_id: document.getElementById('ha_unique_id').value.trim(),
+          device_class: document.getElementById('ha_device_class').value.trim(),
+          unit_of_measurement: document.getElementById('ha_unit').value.trim(),
+          icon: document.getElementById('ha_icon').value.trim(),
+          initial_state: document.getElementById('ha_initial_state').value.trim(),
+        },
+        broker: {
+          mode: mode,
+          entity_name: document.getElementById('br_entity_name').value.trim(),
+          entity_type: document.getElementById('br_entity_type').value,
+          device_name: document.getElementById('br_device_name').value.trim(),
+          discovery_profile: document.getElementById('br_discovery_profile').value,
+          state_topic: stateTopic,
+          command_topic: document.getElementById('br_command_topic').value.trim(),
+          payload_type: document.getElementById('br_payload_type').value,
+          json_key: document.getElementById('br_json_key').value.trim(),
+          json_value_type: document.getElementById('br_json_value_type').value,
+          on_value: document.getElementById('br_on_value').value,
+          off_value: document.getElementById('br_off_value').value,
+          scale: parseFloat(document.getElementById('br_scale').value || '1'),
+          offset: parseFloat(document.getElementById('br_offset').value || '0'),
+          decimals: parseInt(document.getElementById('br_decimals').value || '2', 10),
+          retain: document.getElementById('br_retain').checked,
+          direction: document.getElementById('br_direction').value,
+        }
+      };
+
+      try {
+        if (id) {
+          await apiFetch(`/mappings/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
+          showToast('Zapisano zmiany w mapowaniu.', 'success');
+        } else {
+          await apiFetch('/mappings', { method: 'POST', body: JSON.stringify(payload) });
+          showToast('Utworzono wirtualną encję i opublikowano w MQTT Discovery.', 'success');
+        }
+        mappingModalInst.hide();
+        await Promise.all([loadMappings(), loadStatus()]);
+      } catch (err) {
+        showToast('Błąd zapisu: ' + err.message, 'danger');
+      }
+    }
+
+    async function duplicateMapping(id) {
+      const m = allMappings.find(x => x.id === id);
+      if (!m) return;
+      const copy = JSON.parse(JSON.stringify(m));
+      delete copy.id;
+      delete copy.computed;
+      delete copy.runtime;
+      copy.ha.name = copy.ha.name + ' (kopia)';
+      copy.ha.unique_id = '';
+      try {
+        await apiFetch('/mappings', { method: 'POST', body: JSON.stringify(copy) });
+        showToast('Zduplikowano mapowanie.', 'success');
+        await Promise.all([loadMappings(), loadStatus()]);
+      } catch (err) {
+        showToast('Błąd duplikacji: ' + err.message, 'danger');
+      }
+    }
+
+    async function toggleMapping(id) {
+      try {
+        await apiFetch(`/mappings/${id}/toggle`, { method: 'POST' });
+        await Promise.all([loadMappings(), loadStatus()]);
+      } catch (err) {
+        showToast('Błąd zmiany stanu: ' + err.message, 'danger');
+      }
+    }
+
+    async function deleteMapping(id) {
+      const m = allMappings.find(x => x.id === id);
+      if (!confirm(`Usunąć wirtualną encję "${m?.ha?.name || id}"? Usunie to również jej wpis z MQTT Discovery.`)) return;
+      try {
+        await apiFetch(`/mappings/${id}`, { method: 'DELETE' });
+        showToast('Usunięto mapowanie.', 'info');
+        await Promise.all([loadMappings(), loadStatus()]);
+      } catch (err) {
+        showToast('Błąd usuwania: ' + err.message, 'danger');
+      }
+    }
+
+    async function quickFlip(id) {
+      const m = allMappings.find(x => x.id === id);
+      if (!m) return;
+      const curr = String(m.runtime?.ha_state || '').toUpperCase();
+      const nextVal = curr === 'ON' ? 'OFF' : 'ON';
+      try {
+        await apiFetch(`/mappings/${id}/test`, {
+          method: 'POST',
+          body: JSON.stringify({ direction: 'ha_to_broker', value: nextVal })
+        });
+        await loadMappings();
+      } catch (err) {
+        showToast('Błąd przełączania: ' + err.message, 'danger');
+      }
+    }
+
+    function openTestModal(id) {
+      const m = allMappings.find(x => x.id === id);
+      if (!m) return;
+      document.getElementById('test_map_id').value = id;
+      document.getElementById('testModalName').textContent = m.ha.name;
+      document.getElementById('test_value').value = m.ha.entity_type === 'sensor' ? '22.5' : 'ON';
+      document.getElementById('testResultBox').classList.add('d-none');
+      testModalInst.show();
+    }
+
+    function sendQuickTest(val) {
+      document.getElementById('test_value').value = val;
+      runTestMapping();
+    }
+
+    async function runTestMapping() {
+      const id = document.getElementById('test_map_id').value;
+      const direction = document.getElementById('test_direction').value;
+      const value = document.getElementById('test_value').value;
+      const box = document.getElementById('testResultBox');
+      try {
+        const res = await apiFetch(`/mappings/${id}/test`, {
+          method: 'POST',
+          body: JSON.stringify({ direction, value })
+        });
+        box.className = 'alert ' + (res.ok ? 'alert-success' : 'alert-warning') + ' small mb-0';
+        box.classList.remove('d-none');
+        if (direction === 'ha_to_broker') {
+          box.innerHTML = `<strong>HA → Broker:</strong> HA=<code>${esc(res.ha_state)}</code> → Broker <code>${esc(res.broker_topic)}</code> = <code>${esc(res.broker_payload)}</code> ${res.ok ? '(wysłano)' : '(broker offline)'}`;
+        } else {
+          box.innerHTML = `<strong>Broker → HA:</strong> Broker=<code>${esc(res.broker_payload)}</code> → HA <code>${esc(res.ha_topic)}</code> = <code>${esc(res.ha_state)}</code> ${res.ok ? '(wysłano)' : '(broker offline)'}`;
+        }
+        await loadMappings();
+      } catch (err) {
+        box.className = 'alert alert-danger small mb-0';
+        box.classList.remove('d-none');
+        box.textContent = 'Błąd: ' + err.message;
+      }
+    }
+
+    async function republishDiscovery() {
+      try {
+        const res = await apiFetch('/discovery/republish', { method: 'POST' });
+        showToast(`Opublikowano MQTT Discovery dla ${res.published} aktywnych mapowań.`, 'success');
+      } catch (err) {
+        showToast('Błąd publikacji Discovery: ' + err.message, 'danger');
+      }
+    }
+
+    async function loadLogs() {
+      try {
+        const data = await apiFetch('/logs');
+        const tbody = document.getElementById('logsTableBody');
+        const logs = data.logs || [];
+        if (!logs.length) {
+          tbody.innerHTML = '<tr><td colspan="6" class="text-center text-secondary py-4">Brak zarejestrowanych zdarzeń</td></tr>';
+          return;
+        }
+        tbody.innerHTML = logs.map(l => `
+          <tr>
+            <td class="text-secondary">${esc(l.ts)}</td>
+            <td class="fw-semibold">${esc(l.mapping_name)}</td>
+            <td><span class="badge ${l.direction.startsWith('HA') ? 'text-bg-info' : 'text-bg-primary'}">${esc(l.direction)}</span></td>
+            <td><div class="topic-code">${esc(l.source_topic)}</div><code>${esc(l.source_payload)}</code></td>
+            <td><div class="topic-code">${esc(l.target_topic)}</div><code>${esc(l.target_payload)}</code></td>
+            <td><span class="badge ${l.status === 'ok' ? 'text-bg-success' : 'text-bg-warning'}">${esc(l.status)}</span></td>
+          </tr>`).join('');
+      } catch (e) {
+        console.error('Logs error:', e);
+      }
+    }
+
+    async function clearLogs() {
+      await apiFetch('/logs', { method: 'DELETE' });
+      loadLogs();
+    }
+
+    async function loadSettings() {
+      try {
+        const s = await apiFetch('/settings');
+        document.getElementById('set_ha_host').value = s.ha_mqtt_host || '';
+        document.getElementById('set_ha_port').value = s.ha_mqtt_port || 1883;
+        document.getElementById('set_ha_user').value = s.ha_mqtt_user || '';
+        document.getElementById('set_ha_pass').value = s.ha_mqtt_password || '';
+        document.getElementById('set_ha_prefix').value = s.ha_discovery_prefix || 'homeassistant';
+
+        document.getElementById('set_target_enabled').checked = !!s.target_broker_enabled;
+        document.getElementById('set_target_host').value = s.target_mqtt_host || '';
+        document.getElementById('set_target_port').value = s.target_mqtt_port || 1883;
+        document.getElementById('set_target_user').value = s.target_mqtt_user || '';
+        document.getElementById('set_target_pass').value = s.target_mqtt_password || '';
+        document.getElementById('set_target_prefix').value = s.target_discovery_prefix || 'homeassistant';
+        toggleTargetBrokerFields();
+      } catch (err) {
+        showToast('Błąd ładowania ustawień: ' + err.message, 'danger');
+      }
+    }
+
+    function toggleTargetBrokerFields() {
+      const on = document.getElementById('set_target_enabled').checked;
+      document.getElementById('targetBrokerFields').style.opacity = on ? '1' : '0.45';
+      document.querySelectorAll('#targetBrokerFields input').forEach(el => el.disabled = !on);
+    }
+
+    async function saveSettings(e) {
+      e.preventDefault();
+      const payload = {
+        ha_mqtt_host: document.getElementById('set_ha_host').value.trim(),
+        ha_mqtt_port: parseInt(document.getElementById('set_ha_port').value || '1883', 10),
+        ha_mqtt_user: document.getElementById('set_ha_user').value.trim(),
+        ha_mqtt_password: document.getElementById('set_ha_pass').value,
+        ha_discovery_prefix: document.getElementById('set_ha_prefix').value.trim() || 'homeassistant',
+        target_broker_enabled: document.getElementById('set_target_enabled').checked,
+        target_mqtt_host: document.getElementById('set_target_host').value.trim(),
+        target_mqtt_port: parseInt(document.getElementById('set_target_port').value || '1883', 10),
+        target_mqtt_user: document.getElementById('set_target_user').value.trim(),
+        target_mqtt_password: document.getElementById('set_target_pass').value,
+        target_discovery_prefix: document.getElementById('set_target_prefix').value.trim() || 'homeassistant',
+      };
+      try {
+        await apiFetch('/settings', { method: 'POST', body: JSON.stringify(payload) });
+        showToast('Zapisano ustawienia brokerów i zainicjowano połączenie.', 'success');
+        setTimeout(loadStatus, 800);
+      } catch (err) {
+        showToast('Błąd zapisu ustawień: ' + err.message, 'danger');
+      }
+    }
+
+    async function exportConfig() {
+      try {
+        const data = await apiFetch('/export');
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'mappingmqtt-backup.json';
+        a.click();
+        URL.revokeObjectURL(url);
+      } catch (err) {
+        showToast('Błąd eksportu: ' + err.message, 'danger');
+      }
+    }
+
+    async function importConfig(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const json = JSON.parse(text);
+        const res = await apiFetch('/import', { method: 'POST', body: JSON.stringify(json) });
+        showToast(`Zaimportowano ${res.imported} mapowań.`, 'success');
+        await Promise.all([loadMappings(), loadStatus()]);
+      } catch (err) {
+        showToast('Błąd importu JSON: ' + err.message, 'danger');
+      } finally {
+        e.target.value = '';
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      mappingModalInst = new bootstrap.Modal(document.getElementById('mappingModal'));
+      testModalInst = new bootstrap.Modal(document.getElementById('testModal'));
+      loadStatus();
+      loadMappings();
+      setInterval(() => {
+        loadStatus();
+        if (document.getElementById('tabMappings').classList.contains('active')) {
+          loadMappings();
+        } else if (document.getElementById('tabLogs').classList.contains('active')) {
+          loadLogs();
+        }
+      }, 4000);
+    });
+  </script>
+</body>
+</html>
