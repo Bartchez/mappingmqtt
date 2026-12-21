@@ -125,6 +125,22 @@
       font-size: 0.82rem;
       vertical-align: middle;
     }
+    .picker-list {
+      max-height: 230px;
+      overflow-y: auto;
+      border: 1px solid var(--border-soft);
+      border-radius: 10px;
+      background: rgba(0, 0, 0, 0.25);
+    }
+    .picker-item {
+      padding: 0.5rem 0.75rem;
+      border-bottom: 1px solid var(--border-soft);
+      cursor: pointer;
+      transition: background-color 0.12s ease;
+    }
+    .picker-item:last-child { border-bottom: none; }
+    .picker-item:hover { background-color: rgba(24, 188, 242, 0.14); }
+    .picker-item.selected { background-color: rgba(24, 188, 242, 0.24); }
     .toast-container {
       z-index: 1100;
     }
@@ -147,6 +163,10 @@
       </div>
 
       <div class="d-flex flex-wrap align-items-center gap-2">
+        <div class="status-pill" id="haApiPill" title="Połączenie z Home Assistant Core API (dla istniejących encji HA)">
+          <span class="status-dot dot-off" id="haApiDot"></span>
+          <span>HA API: <strong id="haApiLabel">...</strong></span>
+        </div>
         <div class="status-pill" id="haBrokerPill" title="Główny broker MQTT (Home Assistant)">
           <span class="status-dot dot-off" id="haBrokerDot"></span>
           <span>HA Broker: <strong id="haBrokerLabel">...</strong></span>
@@ -370,54 +390,85 @@
               <!-- LEWA KOLUMNA: STRONA HA -->
               <div class="col-lg-6">
                 <div class="form-section-box h-100" style="border-top: 3px solid var(--accent-ha);">
-                  <h6 class="text-info mb-3"><i class="bi bi-house-gear me-1"></i> 1. Wirtualna encja w Home Assistant</h6>
+                  <h6 class="text-info mb-3"><i class="bi bi-house-gear me-1"></i> 1. Strona Home Assistant</h6>
 
                   <div class="mb-3">
-                    <label class="form-label">Nazwa encji w HA <span class="text-danger">*</span></label>
+                    <label class="form-label">Źródło encji w HA</label>
+                    <select class="form-select" id="ha_source_mode" onchange="onHaSourceModeChange()">
+                      <option value="virtual">Utwórz nową wirtualną encję HA (MQTT Discovery)</option>
+                      <option value="existing_ha">Wybierz istniejącą encję z Home Assistanta</option>
+                    </select>
+                  </div>
+
+                  <!-- PICKER ISTNIEJĄCEJ ENCJI HA -->
+                  <div id="existingHaSection" class="mb-3 d-none">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                      <label class="form-label mb-0">Wybierz encję z HA <span class="text-danger">*</span></label>
+                      <button type="button" class="btn btn-sm btn-outline-info py-0" onclick="loadHaEntities(true)">
+                        <i class="bi bi-arrow-clockwise"></i> Odśwież listę
+                      </button>
+                    </div>
+                    <div class="input-group input-group-sm mb-2">
+                      <span class="input-group-text bg-transparent border-secondary-subtle"><i class="bi bi-search"></i></span>
+                      <input type="text" class="form-control" id="haEntitySearch" placeholder="Filtruj encje HA (np. light., salon, temperatura)..." oninput="renderHaEntityPicker()">
+                    </div>
+                    <div class="picker-list mb-2" id="haEntityPickerList">
+                      <div class="p-3 text-center text-secondary small">Ładowanie encji z Home Assistanta...</div>
+                    </div>
+                    <div class="mb-2">
+                      <label class="form-label small text-secondary mb-1">Wybrane Entity ID</label>
+                      <input type="text" class="form-control form-control-sm" id="ha_entity_id" placeholder="np. light.salon lub switch.gniazdko" oninput="updatePreview()">
+                    </div>
+                  </div>
+
+                  <div class="mb-3">
+                    <label class="form-label">Nazwa wyświetlana <span class="text-danger">*</span></label>
                     <input type="text" class="form-control" id="ha_name" placeholder="np. Lampa Taras" required oninput="updatePreview()">
                   </div>
 
-                  <div class="row g-2 mb-3">
-                    <div class="col-md-6">
-                      <label class="form-label">Typ encji HA <span class="text-danger">*</span></label>
-                      <select class="form-select" id="ha_entity_type" onchange="onHaTypeChange()">
-                        <option value="switch">switch (Przełącznik)</option>
-                        <option value="light">light (Światło)</option>
-                        <option value="sensor">sensor (Czujnik wartości)</option>
-                        <option value="binary_sensor">binary_sensor (Czujnik binarny)</option>
-                      </select>
+                  <div id="virtualHaFields">
+                    <div class="row g-2 mb-3">
+                      <div class="col-md-6">
+                        <label class="form-label">Typ encji HA <span class="text-danger">*</span></label>
+                        <select class="form-select" id="ha_entity_type" onchange="onHaTypeChange()">
+                          <option value="switch">switch (Przełącznik)</option>
+                          <option value="light">light (Światło)</option>
+                          <option value="sensor">sensor (Czujnik wartości)</option>
+                          <option value="binary_sensor">binary_sensor (Czujnik binarny)</option>
+                        </select>
+                      </div>
+                      <div class="col-md-6">
+                        <label class="form-label">Urządzenie / Grupa w HA</label>
+                        <input type="text" class="form-control" id="ha_device_name" placeholder="MappingMQTT" value="MappingMQTT">
+                      </div>
                     </div>
-                    <div class="col-md-6">
-                      <label class="form-label">Urządzenie / Grupa w HA</label>
-                      <input type="text" class="form-control" id="ha_device_name" placeholder="MappingMQTT" value="MappingMQTT">
-                    </div>
-                  </div>
 
-                  <div class="row g-2 mb-3">
-                    <div class="col-md-6">
-                      <label class="form-label">Unique ID (opcjonalne)</label>
-                      <input type="text" class="form-control" id="ha_unique_id" placeholder="auto z nazwy, np. lampa_taras" oninput="updatePreview()">
+                    <div class="row g-2 mb-3">
+                      <div class="col-md-6">
+                        <label class="form-label">Unique ID (opcjonalne)</label>
+                        <input type="text" class="form-control" id="ha_unique_id" placeholder="auto z nazwy, np. lampa_taras" oninput="updatePreview()">
+                      </div>
+                      <div class="col-md-6">
+                        <label class="form-label">Ikona MDI (opcjonalne)</label>
+                        <input type="text" class="form-control" id="ha_icon" placeholder="np. mdi:lightbulb">
+                      </div>
                     </div>
-                    <div class="col-md-6">
-                      <label class="form-label">Ikona MDI (opcjonalne)</label>
-                      <input type="text" class="form-control" id="ha_icon" placeholder="np. mdi:lightbulb">
-                    </div>
-                  </div>
 
-                  <div class="row g-2 mb-3">
-                    <div class="col-md-6">
-                      <label class="form-label">Device Class (opcjonalne)</label>
-                      <input type="text" class="form-control" id="ha_device_class" placeholder="np. temperature, outlet, motion">
+                    <div class="row g-2 mb-3">
+                      <div class="col-md-6">
+                        <label class="form-label">Device Class (opcjonalne)</label>
+                        <input type="text" class="form-control" id="ha_device_class" placeholder="np. temperature, outlet, motion">
+                      </div>
+                      <div class="col-md-6" id="ha_unit_wrap">
+                        <label class="form-label">Jednostka (dla sensor)</label>
+                        <input type="text" class="form-control" id="ha_unit" placeholder="np. °C, W, %, kWh">
+                      </div>
                     </div>
-                    <div class="col-md-6" id="ha_unit_wrap">
-                      <label class="form-label">Jednostka (dla sensor)</label>
-                      <input type="text" class="form-control" id="ha_unit" placeholder="np. °C, W, %, kWh">
-                    </div>
-                  </div>
 
-                  <div class="mb-2">
-                    <label class="form-label">Stan początkowy (opcjonalne)</label>
-                    <input type="text" class="form-control" id="ha_initial_state" placeholder="np. OFF lub 0">
+                    <div class="mb-2">
+                      <label class="form-label">Stan początkowy (opcjonalne)</label>
+                      <input type="text" class="form-control" id="ha_initial_state" placeholder="np. OFF lub 0">
+                    </div>
                   </div>
                 </div>
               </div>
@@ -425,7 +476,29 @@
               <!-- PRAWA KOLUMNA: STRONA BROKERA -->
               <div class="col-lg-6">
                 <div class="form-section-box h-100" style="border-top: 3px solid var(--accent-broker);">
-                  <h6 class="mb-3" style="color: var(--accent-broker);"><i class="bi bi-broadcast-pin me-1"></i> 2. Mapowanie po stronie brokera MQTT</h6>
+                  <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h6 class="mb-0" style="color: var(--accent-broker);"><i class="bi bi-broadcast-pin me-1"></i> 2. Mapowanie po stronie brokera MQTT</h6>
+                    <button type="button" class="btn btn-sm btn-outline-info" onclick="toggleBrokerPicker()">
+                      <i class="bi bi-list-ul me-1"></i> Wybierz z brokera
+                    </button>
+                  </div>
+
+                  <!-- PICKER ISTNIEJĄCYCH ENCJI I TEMATÓW NA BROKERZE -->
+                  <div id="brokerPickerBox" class="p-2 rounded mb-3 d-none" style="background: rgba(14, 165, 233, 0.08); border: 1px solid rgba(14, 165, 233, 0.3);">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                      <div class="btn-group btn-group-sm">
+                        <button type="button" class="btn btn-info" id="bpTabEntities" onclick="switchBrokerPickerTab('entities')">Encje Discovery (<span id="bpEntCount">0</span>)</button>
+                        <button type="button" class="btn btn-outline-info" id="bpTabTopics" onclick="switchBrokerPickerTab('topics')">Tematy na żywo (<span id="bpTopCount">0</span>)</button>
+                      </div>
+                      <button type="button" class="btn btn-sm btn-outline-warning" id="btnScanBroker" onclick="scanBrokerTopics()">
+                        <i class="bi bi-radar me-1"></i> Skanuj broker (3.5s)
+                      </button>
+                    </div>
+                    <input type="text" class="form-control form-control-sm mb-2" id="brokerPickerSearch" placeholder="Szukaj encji lub tematu na brokerze..." oninput="renderBrokerPicker()">
+                    <div class="picker-list" id="brokerPickerList">
+                      <div class="p-3 text-center text-secondary small">Kliknij „Skanuj broker” lub wybierz z wykrytych encji Discovery.</div>
+                    </div>
+                  </div>
 
                   <div class="mb-3">
                     <label class="form-label">Tryb mapowania na brokerze</label>
@@ -649,6 +722,10 @@
     })();
 
     let allMappings = [];
+    let haEntitiesCache = [];
+    let brokerDiscoveredEntities = [];
+    let brokerScannedTopics = [];
+    let brokerPickerTab = 'entities';
     let mappingModalInst = null;
     let testModalInst = null;
 
@@ -705,6 +782,13 @@
         document.getElementById('haBrokerLabel').textContent = ha.connected
           ? `${ha.host}:${ha.port}`
           : `${ha.host || 'brak'} (rozłączony)`;
+
+        const haApi = st.ha_api || {};
+        const haApiDot = document.getElementById('haApiDot');
+        haApiDot.className = 'status-dot ' + (haApi.connected ? 'dot-ok' : (haApi.available ? 'dot-err' : 'dot-off'));
+        document.getElementById('haApiLabel').textContent = haApi.connected
+          ? 'połączono'
+          : (haApi.available ? 'łączenie...' : 'brak tokenu');
 
         const tPill = document.getElementById('targetBrokerPill');
         if (st.mqtt.dual_mode) {
@@ -800,7 +884,8 @@
           : `<span class="badge text-bg-dark border border-secondary-subtle">Temat: ${esc(m.broker.payload_type)}</span>` +
             (m.broker.payload_type === 'json' && m.broker.json_key ? ` <span class="badge text-bg-secondary">.${esc(m.broker.json_key)}</span>` : '');
 
-        const quickToggleBtn = ['switch', 'light'].includes(m.ha.entity_type)
+        const isExistingHa = m.ha.source_mode === 'existing_ha';
+        const quickToggleBtn = ['switch', 'light', 'input_boolean', 'fan'].includes(m.ha.entity_type)
           ? `<button class="btn btn-sm btn-outline-success" onclick="quickFlip('${m.id}')" title="Przełącz ON/OFF"><i class="bi bi-power"></i></button>`
           : '';
 
@@ -814,8 +899,9 @@
                     <div>
                       <span class="fw-semibold fs-6">${esc(m.ha.name)}</span>
                       <div class="mt-1 d-flex flex-wrap gap-1 align-items-center">
+                        <span class="badge ${isExistingHa ? 'text-bg-success' : 'text-bg-info'}">${isExistingHa ? 'Istniejąca HA' : 'Wirtualna'}</span>
                         ${typeBadge(m.ha.entity_type)}
-                        <span class="badge text-bg-dark border border-secondary-subtle">${esc(m.ha.device_name)}</span>
+                        ${!isExistingHa ? `<span class="badge text-bg-dark border border-secondary-subtle">${esc(m.ha.device_name)}</span>` : ''}
                         ${m.ha.unit_of_measurement ? `<span class="badge text-bg-secondary">${esc(m.ha.unit_of_measurement)}</span>` : ''}
                       </div>
                     </div>
@@ -825,7 +911,7 @@
                     </div>
                   </div>
                   <div class="mt-2 topic-code">
-                    <i class="bi bi-tag me-1 text-secondary"></i>${esc(comp.ha_state_topic)}
+                    <i class="bi bi-${isExistingHa ? 'house-check' : 'tag'} me-1 text-secondary"></i>${esc(comp.ha_state_topic)}
                   </div>
                 </div>
               </div>
@@ -885,6 +971,8 @@
       const form = document.getElementById('mappingForm');
       form.reset();
       document.getElementById('map_id').value = '';
+      document.getElementById('ha_source_mode').value = 'virtual';
+      document.getElementById('ha_entity_id').value = '';
       document.getElementById('ha_device_name').value = 'MappingMQTT';
       document.getElementById('br_device_name').value = 'MappingMQTT Bridge';
       document.getElementById('br_on_value').value = '1';
@@ -894,6 +982,7 @@
       document.getElementById('br_decimals').value = '2';
       document.getElementById('br_retain').checked = true;
       document.getElementById('map_enabled').checked = true;
+      document.getElementById('brokerPickerBox').classList.add('d-none');
 
       if (id) {
         const m = allMappings.find(x => x.id === id);
@@ -902,6 +991,8 @@
         document.getElementById('map_id').value = m.id;
         document.getElementById('map_enabled').checked = !!m.enabled;
 
+        document.getElementById('ha_source_mode').value = m.ha.source_mode || 'virtual';
+        document.getElementById('ha_entity_id').value = m.ha.entity_id || '';
         document.getElementById('ha_name').value = m.ha.name || '';
         document.getElementById('ha_entity_type').value = m.ha.entity_type || 'switch';
         document.getElementById('ha_device_name').value = m.ha.device_name || 'MappingMQTT';
@@ -932,11 +1023,241 @@
         document.getElementById('mappingModalTitle').textContent = 'Nowa wirtualna encja i mapowanie';
       }
 
+      onHaSourceModeChange();
       onHaTypeChange();
       onBrokerModeChange();
       onPayloadTypeChange();
       updatePreview();
       mappingModalInst.show();
+    }
+
+    function onHaSourceModeChange() {
+      const mode = document.getElementById('ha_source_mode').value;
+      const isExisting = mode === 'existing_ha';
+      document.getElementById('existingHaSection').classList.toggle('d-none', !isExisting);
+      document.getElementById('virtualHaFields').classList.toggle('d-none', isExisting);
+      if (isExisting && !haEntitiesCache.length) {
+        loadHaEntities(false);
+      } else if (isExisting) {
+        renderHaEntityPicker();
+      }
+      updatePreview();
+    }
+
+    async function loadHaEntities(force = false) {
+      const listEl = document.getElementById('haEntityPickerList');
+      listEl.innerHTML = '<div class="p-3 text-center text-secondary small">Pobieranie encji z Home Assistanta...</div>';
+      try {
+        const data = await apiFetch('/ha/entities?refresh=' + (force ? '1' : '0'));
+        haEntitiesCache = data.entities || [];
+        if (!data.available) {
+          listEl.innerHTML = '<div class="p-3 text-center text-warning small">Brak połączenia z HA Supervisor API. Upewnij się, że dodatek działa w Home Assistancie.</div>';
+          return;
+        }
+        renderHaEntityPicker();
+      } catch (err) {
+        listEl.innerHTML = `<div class="p-3 text-center text-danger small">Błąd pobierania encji: ${esc(err.message)}</div>`;
+      }
+    }
+
+    function renderHaEntityPicker() {
+      const listEl = document.getElementById('haEntityPickerList');
+      const q = (document.getElementById('haEntitySearch').value || '').toLowerCase().trim();
+      const selectedEid = document.getElementById('ha_entity_id').value.trim();
+
+      const items = haEntitiesCache.filter(e => {
+        if (!q) return true;
+        return (e.entity_id + ' ' + e.name + ' ' + e.domain).toLowerCase().includes(q);
+      }).slice(0, 120);
+
+      if (!items.length) {
+        listEl.innerHTML = '<div class="p-3 text-center text-secondary small">Brak pasujących encji HA</div>';
+        return;
+      }
+
+      listEl.innerHTML = items.map(e => `
+        <div class="picker-item ${e.entity_id === selectedEid ? 'selected' : ''}" onclick="selectHaEntity('${esc(e.entity_id)}')">
+          <div class="d-flex justify-content-between align-items-center gap-2">
+            <div>
+              <div class="fw-semibold small">${esc(e.name)}</div>
+              <div class="topic-code">${esc(e.entity_id)}</div>
+            </div>
+            <div class="text-end">
+              ${typeBadge(e.domain)}
+              <div class="small text-secondary mt-1">${esc(e.state)}${e.unit_of_measurement ? ' ' + esc(e.unit_of_measurement) : ''}</div>
+            </div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function selectHaEntity(eid) {
+      const ent = haEntitiesCache.find(e => e.entity_id === eid);
+      if (!ent) return;
+      document.getElementById('ha_entity_id').value = ent.entity_id;
+      document.getElementById('ha_name').value = ent.name;
+      if (['switch', 'light', 'sensor', 'binary_sensor'].includes(ent.domain)) {
+        document.getElementById('ha_entity_type').value = ent.domain;
+      }
+      document.getElementById('ha_unit').value = ent.unit_of_measurement || '';
+      document.getElementById('ha_device_class').value = ent.device_class || '';
+      if (['switch', 'light', 'binary_sensor', 'input_boolean', 'fan', 'cover'].includes(ent.domain)) {
+        document.getElementById('br_payload_type').value = 'bool';
+      } else {
+        document.getElementById('br_payload_type').value = 'string';
+      }
+      onPayloadTypeChange();
+      renderHaEntityPicker();
+      updatePreview();
+      showToast(`Wybrano encję HA: ${ent.entity_id}`, 'info');
+    }
+
+    function toggleBrokerPicker() {
+      const box = document.getElementById('brokerPickerBox');
+      const hidden = box.classList.toggle('d-none');
+      if (!hidden) {
+        loadBrokerDiscovered();
+      }
+    }
+
+    async function loadBrokerDiscovered() {
+      try {
+        const data = await apiFetch('/broker/discovered');
+        brokerDiscoveredEntities = data.entities || [];
+        brokerScannedTopics = data.topics || [];
+        document.getElementById('bpEntCount').textContent = brokerDiscoveredEntities.length;
+        document.getElementById('bpTopCount').textContent = brokerScannedTopics.length;
+        renderBrokerPicker();
+      } catch (err) {
+        showToast('Błąd pobierania katalogu brokera: ' + err.message, 'danger');
+      }
+    }
+
+    async function scanBrokerTopics() {
+      const btn = document.getElementById('btnScanBroker');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Skanuję...';
+      try {
+        const data = await apiFetch('/broker/scan', { method: 'POST' });
+        brokerDiscoveredEntities = data.entities || [];
+        brokerScannedTopics = data.topics || [];
+        document.getElementById('bpEntCount').textContent = brokerDiscoveredEntities.length;
+        document.getElementById('bpTopCount').textContent = brokerScannedTopics.length;
+        if (!brokerDiscoveredEntities.length && brokerScannedTopics.length) {
+          switchBrokerPickerTab('topics');
+        } else {
+          renderBrokerPicker();
+        }
+        showToast(`Zeskanowano: ${brokerDiscoveredEntities.length} encji Discovery, ${brokerScannedTopics.length} tematów.`, 'success');
+      } catch (err) {
+        showToast('Błąd skanowania brokera: ' + err.message, 'danger');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-radar me-1"></i> Skanuj broker (3.5s)';
+      }
+    }
+
+    function switchBrokerPickerTab(tab) {
+      brokerPickerTab = tab;
+      document.getElementById('bpTabEntities').className = 'btn ' + (tab === 'entities' ? 'btn-info' : 'btn-outline-info');
+      document.getElementById('bpTabTopics').className = 'btn ' + (tab === 'topics' ? 'btn-info' : 'btn-outline-info');
+      renderBrokerPicker();
+    }
+
+    function renderBrokerPicker() {
+      const listEl = document.getElementById('brokerPickerList');
+      const q = (document.getElementById('brokerPickerSearch').value || '').toLowerCase().trim();
+
+      if (brokerPickerTab === 'entities') {
+        const items = brokerDiscoveredEntities.filter(e => {
+          if (!q) return true;
+          return (e.name + ' ' + e.device_name + ' ' + e.component + ' ' + e.state_topic + ' ' + e.command_topic).toLowerCase().includes(q);
+        }).slice(0, 120);
+
+        if (!items.length) {
+          listEl.innerHTML = '<div class="p-3 text-center text-secondary small">Brak wykrytych encji Discovery. Kliknij „Skanuj broker” lub przełącz na „Tematy na żywo”.</div>';
+          return;
+        }
+
+        listEl.innerHTML = items.map((e, i) => `
+          <div class="picker-item" onclick="selectBrokerEntity(${brokerDiscoveredEntities.indexOf(e)})">
+            <div class="d-flex justify-content-between align-items-start gap-2">
+              <div>
+                <div class="fw-semibold small">${esc(e.name)} ${e.device_name ? `<span class="text-secondary fw-normal">(${esc(e.device_name)})</span>` : ''}</div>
+                <div class="topic-code">${esc(e.state_topic || e.command_topic)}</div>
+              </div>
+              <div class="text-end">
+                ${typeBadge(e.component)}
+                ${e.json_key ? `<div class="small text-secondary">json.${esc(e.json_key)}</div>` : ''}
+              </div>
+            </div>
+          </div>
+        `).join('');
+      } else {
+        const items = brokerScannedTopics.filter(t => {
+          if (!q) return true;
+          return (t.topic + ' ' + t.payload).toLowerCase().includes(q);
+        }).slice(0, 150);
+
+        if (!items.length) {
+          listEl.innerHTML = '<div class="p-3 text-center text-secondary small">Brak zeskanowanych tematów. Kliknij „Skanuj broker (3.5s)”.</div>';
+          return;
+        }
+
+        listEl.innerHTML = items.map(t => `
+          <div class="picker-item" onclick="selectBrokerTopic(${brokerScannedTopics.indexOf(t)})">
+            <div class="d-flex justify-content-between align-items-start gap-2">
+              <div class="topic-code">${esc(t.topic)}</div>
+              <div class="text-end">
+                <span class="badge text-bg-dark border border-secondary-subtle">${esc(t.payload_type)}</span>
+                <div class="small text-secondary text-truncate" style="max-width: 140px;"><code>${esc(t.payload)}</code></div>
+              </div>
+            </div>
+          </div>
+        `).join('');
+      }
+    }
+
+    function selectBrokerEntity(idx) {
+      const e = brokerDiscoveredEntities[idx];
+      if (!e) return;
+      document.getElementById('br_mode').value = 'raw_topic';
+      document.getElementById('br_state_topic').value = e.state_topic || e.command_topic || '';
+      document.getElementById('br_command_topic').value = e.command_topic || '';
+      document.getElementById('br_payload_type').value = e.payload_type || 'string';
+      if (e.json_key) {
+        document.getElementById('br_json_key').value = e.json_key;
+        document.getElementById('br_json_value_type').value = ['switch', 'light', 'binary_sensor'].includes(e.component) ? 'bool' : 'string';
+      }
+      if (e.payload_on) document.getElementById('br_on_value').value = e.payload_on;
+      if (e.payload_off) document.getElementById('br_off_value').value = e.payload_off;
+      document.getElementById('br_entity_name').value = e.name || '';
+      if (['switch', 'light', 'sensor', 'binary_sensor'].includes(e.component)) {
+        document.getElementById('br_entity_type').value = e.component;
+      }
+      onBrokerModeChange();
+      onPayloadTypeChange();
+      updatePreview();
+      document.getElementById('brokerPickerBox').classList.add('d-none');
+      showToast(`Wypełniono z encji brokera: ${e.name}`, 'success');
+    }
+
+    function selectBrokerTopic(idx) {
+      const t = brokerScannedTopics[idx];
+      if (!t) return;
+      document.getElementById('br_mode').value = 'raw_topic';
+      document.getElementById('br_state_topic').value = t.topic;
+      document.getElementById('br_payload_type').value = t.payload_type || 'string';
+      if (t.json_key) {
+        document.getElementById('br_json_key').value = t.json_key;
+      }
+      if (t.on_value) document.getElementById('br_on_value').value = t.on_value;
+      if (t.off_value) document.getElementById('br_off_value').value = t.off_value;
+      onBrokerModeChange();
+      onPayloadTypeChange();
+      updatePreview();
+      document.getElementById('brokerPickerBox').classList.add('d-none');
+      showToast(`Wybrano temat brokera: ${t.topic}`, 'success');
     }
 
     function onHaTypeChange() {
@@ -985,10 +1306,17 @@
     }
 
     function updatePreview() {
+      const sourceMode = document.getElementById('ha_source_mode').value;
       const haName = document.getElementById('ha_name').value.trim();
       const uid = slugifyJs(document.getElementById('ha_unique_id').value.trim() || haName);
-      document.getElementById('prevHaState').textContent = `mapping_mqtt/virtual/${uid}/state`;
-      document.getElementById('prevHaCmd').textContent = `mapping_mqtt/virtual/${uid}/set`;
+      if (sourceMode === 'existing_ha') {
+        const eid = document.getElementById('ha_entity_id').value.trim() || '(wybierz encję HA)';
+        document.getElementById('prevHaState').textContent = `HA API: ${eid}`;
+        document.getElementById('prevHaCmd').textContent = `HA Service: ${eid}`;
+      } else {
+        document.getElementById('prevHaState').textContent = `mapping_mqtt/virtual/${uid}/state`;
+        document.getElementById('prevHaCmd').textContent = `mapping_mqtt/virtual/${uid}/set`;
+      }
 
       const mode = document.getElementById('br_mode').value;
       const st = document.getElementById('br_state_topic').value.trim();
@@ -1008,9 +1336,15 @@
     async function saveMapping(e) {
       e.preventDefault();
       const id = document.getElementById('map_id').value;
+      const sourceMode = document.getElementById('ha_source_mode').value;
+      const haEntityId = document.getElementById('ha_entity_id').value.trim();
       const mode = document.getElementById('br_mode').value;
       const stateTopic = document.getElementById('br_state_topic').value.trim();
 
+      if (sourceMode === 'existing_ha' && !haEntityId) {
+        showToast('Wybierz istniejącą encję z Home Assistanta.', 'warning');
+        return;
+      }
       if (mode === 'raw_topic' && !stateTopic) {
         showToast('Podaj temat stanu na brokerze MQTT.', 'warning');
         return;
@@ -1019,6 +1353,8 @@
       const payload = {
         enabled: document.getElementById('map_enabled').checked,
         ha: {
+          source_mode: sourceMode,
+          entity_id: haEntityId,
           name: document.getElementById('ha_name').value.trim(),
           entity_type: document.getElementById('ha_entity_type').value,
           device_name: document.getElementById('ha_device_name').value.trim(),

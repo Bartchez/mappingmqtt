@@ -22,8 +22,11 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "target_mqtt_user": "",
     "target_mqtt_password": "",
     "target_discovery_prefix": "homeassistant",
+    "ha_api_url": "",
+    "ha_api_token": "",
 }
 
+VALID_HA_SOURCE_MODES = ("virtual", "existing_ha")
 VALID_ENTITY_TYPES = ("switch", "light", "sensor", "binary_sensor")
 VALID_BROKER_MODES = ("raw_topic", "broker_entity")
 VALID_PAYLOAD_TYPES = ("bool", "int", "float", "string", "json")
@@ -51,12 +54,20 @@ def normalize_mapping(raw: Dict[str, Any], existing_id: Optional[str] = None) ->
     ha_in = raw.get("ha") or {}
     br_in = raw.get("broker") or {}
 
-    ha_name = str(ha_in.get("name") or "").strip() or f"Encja {mapping_id}"
+    ha_source_mode = str(ha_in.get("source_mode") or "virtual").strip().lower()
+    if ha_source_mode not in VALID_HA_SOURCE_MODES:
+        ha_source_mode = "virtual"
+
+    ha_entity_id = str(ha_in.get("entity_id") or "").strip()
+    ha_name = str(ha_in.get("name") or "").strip() or ha_entity_id or f"Encja {mapping_id}"
     ha_type = str(ha_in.get("entity_type") or "switch").strip().lower()
-    if ha_type not in VALID_ENTITY_TYPES:
+    if ha_source_mode == "existing_ha" and "." in ha_entity_id:
+        inferred_domain = ha_entity_id.split(".", 1)[0].lower()
+        ha_type = inferred_domain
+    elif ha_type not in VALID_ENTITY_TYPES:
         ha_type = "switch"
 
-    ha_uid = slugify(str(ha_in.get("unique_id") or "").strip() or ha_name, fallback=f"ent_{mapping_id}")
+    ha_uid = slugify(str(ha_in.get("unique_id") or "").strip() or ha_entity_id or ha_name, fallback=f"ent_{mapping_id}")
 
     broker_mode = str(br_in.get("mode") or "raw_topic").strip().lower()
     if broker_mode not in VALID_BROKER_MODES:
@@ -105,6 +116,8 @@ def normalize_mapping(raw: Dict[str, Any], existing_id: Optional[str] = None) ->
         "id": mapping_id,
         "enabled": bool(raw.get("enabled", True)),
         "ha": {
+            "source_mode": ha_source_mode,
+            "entity_id": ha_entity_id,
             "name": ha_name,
             "device_name": str(ha_in.get("device_name") or "").strip() or "MappingMQTT",
             "entity_type": ha_type,

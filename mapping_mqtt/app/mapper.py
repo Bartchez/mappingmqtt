@@ -11,9 +11,12 @@ from discovery import (
     get_broker_topics,
     get_ha_virtual_topics,
 )
+from ha_client import HomeAssistantClient
 from mqtt_manager import DualMQTTManager
 
 logger = logging.getLogger("MappingEngine")
+
+BINARY_HA_DOMAINS = {"switch", "light", "binary_sensor", "input_boolean", "fan", "cover"}
 
 TRUTHY_STRINGS = {"1", "on", "true", "yes", "open", "active", "high"}
 FALSY_STRINGS = {"0", "off", "false", "no", "closed", "inactive", "low"}
@@ -151,7 +154,7 @@ def broker_to_ha_value(raw_payload: str, mapping: Dict[str, Any]) -> Optional[st
 
     effective_type = broker.get("json_value_type", "string") if payload_type == "json" else payload_type
 
-    if ha_type in ("switch", "light", "binary_sensor"):
+    if ha_type in BINARY_HA_DOMAINS:
         b = _parse_bool(extracted, on_val, off_val)
         if b is None:
             return None
@@ -189,18 +192,24 @@ class MappingEngine:
             on_message_cb=self._on_mqtt_message,
             on_connect_cb=self._on_mqtt_connect,
         )
+        self.ha_client = HomeAssistantClient(on_state_changed=self._on_ha_state_changed)
 
     def start(self) -> None:
         self.mqtt.configure(self.settings)
+        self.ha_client.configure(self.settings)
+        self.ha_client.start()
         self._rebuild_subscriptions()
 
     def stop(self) -> None:
+        self.ha_client.stop()
         self.mqtt.shutdown()
 
     def reload_settings(self, new_settings: Dict[str, Any]) -> None:
         with self._lock:
             self.settings = new_settings
         self.mqtt.configure(new_settings)
+        self.ha_client.configure(new_settings)
+        self.ha_client.start()
         self._rebuild_subscriptions()
 
     def set_mappings(self, mappings: List[Dict[str, Any]]) -> None:
@@ -263,9 +272,10 @@ class MappingEngine:
             ha_t = get_ha_virtual_topics(m)
             br_t = get_broker_topics(m)
             direction = m["broker"].get("direction", "bidirectional")
+            is_virtual = m["ha"].get("source_mode", "virtual") == "virtual"
 
-            # Słuchaj komend z HA (dla switch/light oraz manualnych komend)
-            if direction in ("bidirectional", "ha_to_broker"):
+            # Słuchaj komend z HA (tylko dla wirtualnych encji; istniejące obsługuje HA WebSocket)
+            if is_virtual and direction in ("bidirectional", "ha_to_broker"):
                 ha_topics.add(ha_t["command_topic"])
 
             # Słuchaj wiadomości z brokera docelowego
@@ -288,8 +298,9 @@ class MappingEngine:
 
         ha_prefix = self.settings.get("ha_discovery_prefix", "homeassistant")
         target_prefix = self.settings.get("target_discovery_prefix", "homeassistant")
+        is_virtual = mapping["ha"].get("source_mode", "virtual") == "virtual"
 
-        if only_role in ("all", "ha"):
+        if is_virtual and only_role in ("all", "ha"):
             ha_disc_topic, ha_disc_cfg = build_ha_virtual_discovery(mapping, ha_prefix)
             self.mqtt.publish_ha(ha_disc_topic, ha_disc_cfg, retain=True, qos=1)
 
@@ -317,8 +328,9 @@ class MappingEngine:
         ha_prefix = self.settings.get("ha_discovery_prefix", "homeassistant")
         target_prefix = self.settings.get("target_discovery_prefix", "homeassistant")
 
-        ha_disc_topic, _ = build_ha_virtual_discovery(mapping, ha_prefix)
-        self.mqtt.publish_ha(ha_disc_topic, "", retain=True, qos=1)
+        if mapping["ha"].get("source_mode", "virtual") == "virtual":
+            ha_disc_topic, _ = build_ha_virtual_discovery(mapping, ha_prefix)
+            self.mqtt.publish_ha(ha_disc_topic, "", retain=True, qos=1)
 
         if mapping["broker"].get("mode") == "broker_entity":
             br_disc_topic, _ = build_broker_entity_discovery(mapping, target_prefix)
@@ -346,18 +358,23 @@ class MappingEngine:
         ha_topics = get_ha_virtual_topics(mapping)
         br_topics = get_broker_topics(mapping)
         retain = bool(mapping["broker"].get("retain", True))
+        is_virtual = mapping["ha"].get("source_mode", "virtual") == "virtual"
 
         # Znormalizuj wartość po stronie HA dla typów binarnych
         ha_type = mapping["ha"]["entity_type"]
-        if ha_type in ("switch", "light", "binary_sensor"):
+        if ha_type in BINARY_HA_DOMAINS:
             b = _parse_bool(ha_value, "ON", "OFF")
             norm_ha = "ON" if b else "OFF" if b is not None else str(ha_value)
         else:
             norm_ha = str(ha_value)
 
-        # Zaktualizuj stan wirtualnej encji w HA
-        self._mark_outbound("ha", ha_topics["state_topic"], norm_ha)
-        self.mqtt.publish_ha(ha_topics["state_topic"], norm_ha, retain=True)
+        if is_virtual:
+            # Zaktualizuj stan wirtualnej encji w HA
+            self._mark_outbound("ha", ha_topics["state_topic"], norm_ha)
+            self.mqtt.publish_ha(ha_topics["state_topic"], norm_ha, retain=True)
+            default_src = ha_topics["command_topic"]
+        else:
+            default_src = mapping["ha"].get("entity_id") or "ha_entity"
 
         # Przelicz i wyślij na broker docelowy
         broker_payload = ha_to_broker_payload(norm_ha, mapping)
@@ -372,7 +389,7 @@ class MappingEngine:
             mapping_id=mapping["id"],
             mapping_name=mapping["ha"]["name"],
             direction="HA → Broker",
-            source_topic=source_label or ha_topics["command_topic"],
+            source_topic=source_label or default_src,
             source_payload=norm_ha,
             target_topic=target_topic,
             target_payload=broker_payload,
@@ -388,13 +405,21 @@ class MappingEngine:
     def forward_broker_to_ha(self, mapping: Dict[str, Any], raw_payload: str, source_topic: str = "") -> Dict[str, Any]:
         ha_topics = get_ha_virtual_topics(mapping)
         br_topics = get_broker_topics(mapping)
+        is_virtual = mapping["ha"].get("source_mode", "virtual") == "virtual"
 
         ha_value = broker_to_ha_value(raw_payload, mapping)
         if ha_value is None:
             return {"ok": False, "error": "Nie udało się zinterpretować payloadu"}
 
-        self._mark_outbound("ha", ha_topics["state_topic"], ha_value)
-        sent = self.mqtt.publish_ha(ha_topics["state_topic"], ha_value, retain=True)
+        if is_virtual:
+            self._mark_outbound("ha", ha_topics["state_topic"], ha_value)
+            sent = self.mqtt.publish_ha(ha_topics["state_topic"], ha_value, retain=True)
+            ha_target_label = ha_topics["state_topic"]
+        else:
+            eid = mapping["ha"].get("entity_id") or ""
+            self._mark_outbound("ha_api", eid, ha_value.lower())
+            sent = self.ha_client.set_entity_value(eid, ha_value)
+            ha_target_label = eid
 
         # Jeśli to komenda przyszła na command_topic encji na brokerze, zaktualizuj też state_topic na brokerze
         if (
@@ -417,16 +442,35 @@ class MappingEngine:
             direction="Broker → HA",
             source_topic=source_topic or br_topics["state_topic"],
             source_payload=raw_payload,
-            target_topic=ha_topics["state_topic"],
+            target_topic=ha_target_label,
             target_payload=ha_value,
             status="ok" if sent else "offline",
         )
         return {
             "ok": sent,
-            "ha_topic": ha_topics["state_topic"],
+            "ha_topic": ha_target_label,
             "ha_state": ha_value,
             "broker_payload": raw_payload,
         }
+
+    def _on_ha_state_changed(self, entity_id: str, new_state: str, attrs: Dict[str, Any]) -> None:
+        if new_state in ("unavailable", "unknown"):
+            return
+        if self._is_loop_echo("ha_api", entity_id, new_state.lower()):
+            return
+
+        with self._lock:
+            active = [
+                m for m in self.mappings
+                if m.get("enabled", True)
+                and m["ha"].get("source_mode") == "existing_ha"
+                and m["ha"].get("entity_id") == entity_id
+            ]
+
+        for m in active:
+            direction = m["broker"].get("direction", "bidirectional")
+            if direction in ("bidirectional", "ha_to_broker"):
+                self.forward_ha_to_broker(m, new_state, source_label=entity_id)
 
     def _on_mqtt_message(self, role: str, topic: str, payload: str) -> None:
         if self._is_loop_echo(role, topic, payload):
@@ -443,7 +487,7 @@ class MappingEngine:
             br_t = get_broker_topics(m)
 
             # 1. Wiadomość z Home Assistant (komenda na wirtualną encję)
-            if role == "ha" and topic == ha_t["command_topic"]:
+            if role == "ha" and m["ha"].get("source_mode", "virtual") == "virtual" and topic == ha_t["command_topic"]:
                 if direction in ("bidirectional", "ha_to_broker"):
                     self.forward_ha_to_broker(m, payload, source_label=topic)
                 continue

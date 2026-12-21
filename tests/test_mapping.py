@@ -107,10 +107,33 @@ def test_storage_roundtrip():
     assert loaded[0]["ha"]["entity_type"] == "binary_sensor"
 
 
+def test_existing_ha_entity_and_hints():
+    import mqtt_manager
+    m = storage.normalize_mapping({
+        "ha": {"source_mode": "existing_ha", "entity_id": "light.salon", "name": "Światło Salon"},
+        "broker": {
+            "mode": "broker_entity",
+            "entity_name": "Salon_SW",
+            "entity_type": "switch",
+            "discovery_profile": "fhome_switch",
+        },
+    })
+    assert m["ha"]["source_mode"] == "existing_ha"
+    assert m["ha"]["entity_id"] == "light.salon"
+    assert m["ha"]["entity_type"] == "light"
+    assert json.loads(mapper.ha_to_broker_payload("on", m)) == {"RCH1": "1"}
+    assert mapper.broker_to_ha_value("0", m) == "OFF"
+
+    assert mqtt_manager._extract_json_key_from_template("{{value_json.RCH1|default('')}}") == "RCH1"
+    hint = mqtt_manager._detect_payload_hint('{"temp": 22.4}')
+    assert hint["payload_type"] == "json" and hint["json_key"] == "temp"
+
+
 if __name__ == "__main__":
     test_raw_topic_bool()
     test_json_sensor_with_scale()
     test_broker_entity_fhome_switch()
     test_cross_type_mapping_light_to_broker_switch()
     test_storage_roundtrip()
-    print("ALL 5 TESTS PASSED")
+    test_existing_ha_entity_and_hints()
+    print("ALL 6 TESTS PASSED")

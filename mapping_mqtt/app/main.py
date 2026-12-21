@@ -21,7 +21,7 @@ from storage import Storage, normalize_mapping
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("MappingMQTTApp")
 
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.1.0"
 STARTED_AT = time.time()
 
 settings = Storage.load_settings()
@@ -57,9 +57,12 @@ HTML_FILE_PATH = os.path.join(BASE_DIR, "templates", "index.html")
 
 
 def _enrich_mapping(m: Dict[str, Any]) -> Dict[str, Any]:
+    is_virtual = m["ha"].get("source_mode", "virtual") == "virtual"
     ha_t = get_ha_virtual_topics(m)
     br_t = get_broker_topics(m)
-    ha_disc_topic, _ = build_ha_virtual_discovery(m, settings.get("ha_discovery_prefix", "homeassistant"))
+    ha_disc_topic = ""
+    if is_virtual:
+        ha_disc_topic, _ = build_ha_virtual_discovery(m, settings.get("ha_discovery_prefix", "homeassistant"))
     br_disc_topic = ""
     if m["broker"].get("mode") == "broker_entity":
         br_disc_topic, _ = build_broker_entity_discovery(m, settings.get("target_discovery_prefix", "homeassistant"))
@@ -68,8 +71,8 @@ def _enrich_mapping(m: Dict[str, Any]) -> Dict[str, Any]:
     return {
         **m,
         "computed": {
-            "ha_state_topic": ha_t["state_topic"],
-            "ha_command_topic": ha_t["command_topic"],
+            "ha_state_topic": ha_t["state_topic"] if is_virtual else (m["ha"].get("entity_id") or ""),
+            "ha_command_topic": ha_t["command_topic"] if is_virtual else (m["ha"].get("entity_id") or ""),
             "ha_discovery_topic": ha_disc_topic,
             "broker_state_topic": br_t["state_topic"],
             "broker_command_topic": br_t["command_topic"],
@@ -95,7 +98,33 @@ async def api_status():
         "mappings_total": len(mappings),
         "mappings_enabled": sum(1 for m in mappings if m.get("enabled", True)),
         "mqtt": engine.mqtt.status(),
+        "ha_api": engine.ha_client.status(),
     }
+
+
+@app.get("/api/ha/entities")
+async def api_ha_entities(refresh: bool = False):
+    entities = engine.ha_client.list_entities(force_refresh=refresh)
+    return {
+        "available": engine.ha_client.available,
+        "status": engine.ha_client.status(),
+        "entities": entities,
+    }
+
+
+@app.get("/api/broker/discovered")
+async def api_broker_discovered():
+    return {
+        "entities": engine.mqtt.get_discovered_entities(),
+        "topics": engine.mqtt.get_scanned_topics(),
+    }
+
+
+@app.post("/api/broker/scan")
+async def api_broker_scan():
+    import asyncio
+    result = await asyncio.to_thread(engine.mqtt.scan_broker_topics, 3.5)
+    return result
 
 
 @app.get("/api/settings")
@@ -147,7 +176,8 @@ async def api_update_mapping(mapping_id: str, payload: Dict[str, Any]):
 
     # Jeśli zmienił się typ/unique_id/tryb/profil, wyczyść stare discovery przed publikacją nowego
     if (
-        old_item["ha"]["unique_id"] != new_item["ha"]["unique_id"]
+        old_item["ha"].get("source_mode", "virtual") != new_item["ha"].get("source_mode", "virtual")
+        or old_item["ha"]["unique_id"] != new_item["ha"]["unique_id"]
         or old_item["ha"]["entity_type"] != new_item["ha"]["entity_type"]
         or old_item["broker"].get("mode") != new_item["broker"].get("mode")
         or old_item["broker"].get("entity_type") != new_item["broker"].get("entity_type")
